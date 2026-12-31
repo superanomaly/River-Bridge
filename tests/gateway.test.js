@@ -95,6 +95,8 @@ async function startServer(opts) {
     config: { gatewayThread: 'OpenAI Gateway' },
     threadMapFile: opts.threadMapFile ?? tempMapFile('threads'),
     usageLogFile: opts.usageLogFile ?? tempMapFile('usage'),
+    // Tanpa apiKey: butuh allowNoAuth eksplisit (K-1). Pengujian lama memakai mode ini.
+    allowNoAuth: opts.allowNoAuth ?? !opts.apiKey,
     ...opts,
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -134,7 +136,8 @@ test('post /v1/chat/completions membentuk jawaban OpenAI; mode shared memakai ul
     assert.equal(typeof body.usage.completion_tokens_details.reasoning_tokens, 'number');
     const createCall = h.calls.find((c) => c[0] === 'create');
     assert.equal(createCall[2].model, 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214');
-    assert.equal(createCall[2].effort, 'medium');
+    // T-4: medium dipetakan ke level terdekat yang didukung model (low/high/max → high)
+    assert.equal(createCall[2].effort, 'high');
     assert.equal(createCall[2].title, 'OpenAI Gateway');
 
     // permintaan kedua: thread bersama sudah ada → `send`, bukan `create` lagi
@@ -227,15 +230,17 @@ test('user berbeda → thread berbeda lewat peta', async () => {
   }
 });
 
-test('timeout thread → finish_reason length dan balasan kosong', async () => {
+test('timeout thread → 504 gateway_timeout, bukan finish_reason length (M-6)', async () => {
   const h = stubHarness({ waitOutcome: 'timeout' });
   const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('timeout') });
   try {
     const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }] });
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 504);
     const body = await res.json();
-    assert.equal(body.choices[0].finish_reason, 'length');
+    assert.equal(body.error.code, 'gateway_timeout');
+    assert.equal(body.error.type, 'timeout_error');
     assert.equal(body.x_river_pilot.outcome, 'timeout');
+    assert.ok(body.x_river_pilot.thread_id);
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -494,7 +499,11 @@ test('context_window ditolak model → 400 dengan pesan upstream', async () => {
   const { server, url } = await startServer({ harness: h });
   try {
     const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], user: 'budi', context_window: 64000 });
-    assert.equal(res.status, 200); // thread baru: window diterapkan setelah balasan, tidak menggagalkan
+    // M-5: pada thread baru pun kegagalan set_model tidak lagi ditelan → 400
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.equal(body.error.param, 'context_window');
+    assert.match(body.error.message, /not supported/);
     const res2 = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'y' }], user: 'budi', context_window: 12345 });
     assert.equal(res2.status, 400);
     const body2 = await res2.json();
@@ -615,7 +624,7 @@ test('POST /v1/responses: input string + instructions → objek response resmi',
     assert.ok(body.usage.output_tokens > 0);
     assert.equal(typeof body.usage.input_tokens_details.cached_tokens, 'number');
     const createCall = h.calls.find((c) => c[0] === 'create');
-    assert.equal(createCall[2].effort, 'medium');
+    assert.equal(createCall[2].effort, 'high'); // medium → high (level terdekat yang didukung)
     assert.match(createCall[1], /Jawab satu kata/);
     assert.match(createCall[1], /Berapa 2\+2\?/);
   } finally {
@@ -649,8 +658,8 @@ test('catatan token: usage.jsonl + GET /v1/usage merekap per model & user', asyn
   const h = stubHarness({ reply: 'Balasan uji', reasoning: 'Berpikir sejenak tentang jawaban' });
   const { server, url } = await startServer({ harness: h, apiKey: 'k', usageLogFile: usageFile });
   try {
-    await post(`${url}/v1/chat/completions`, { model: 'river/m', messages: [{ role: 'user', content: 'Halo' }], user: 'alice' }, { Authorization: 'Bearer k' });
-    await post(`${url}/v1/chat/completions`, { model: 'river/m', messages: [{ role: 'user', content: 'Hai' }], user: 'bob' }, { Authorization: 'Bearer k' });
+    await post(`${url}/v1/chat/completions`, { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Halo' }], user: 'alice' }, { Authorization: 'Bearer k' });
+    await post(`${url}/v1/chat/completions`, { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Hai' }], user: 'bob' }, { Authorization: 'Bearer k' });
     const rows = new UsageLog(usageFile).entries();
     assert.equal(rows.length, 2);
     assert.equal(rows[0].user, 'alice');
@@ -663,7 +672,7 @@ test('catatan token: usage.jsonl + GET /v1/usage merekap per model & user', asyn
 
     const summary = await (await fetch(`${url}/v1/usage`, { headers: { Authorization: 'Bearer k' } })).json();
     assert.equal(summary.requests, 2);
-    assert.equal(summary.by_model['river/m'].requests, 2);
+    assert.equal(summary.by_model['river/deepseek-ai/DeepSeek-V4.1-Flash-1214'].requests, 2);
     assert.equal(summary.by_user.alice.requests, 1);
     assert.equal(summary.by_user.bob.requests, 1);
     assert.ok(summary.reasoning_tokens > 0);

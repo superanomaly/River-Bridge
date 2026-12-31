@@ -28,14 +28,54 @@ export function stripAnsi(text) {
   return String(text ?? '').replace(ANSI_RE, '');
 }
 
-export function displayWidth(text) {
-  return stripAnsi(text).length;
+// Lebar kolom per code point: combining = 0, CJK/emoji lebar = 2, lainnya = 1 (R-1).
+const COMBINING_RE = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f\ufe00-\ufe0f]/;
+function codePointWidth(cp) {
+  if (cp === 0x200b || cp === 0x200c || cp === 0x200d || cp === 0xfeff) return 0;
+  const ch = String.fromCodePoint(cp);
+  if (COMBINING_RE.test(ch)) return 0;
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0x303e) ||
+    (cp >= 0x3041 && cp <= 0x33ff) ||
+    (cp >= 0x3400 && cp <= 0x4dbf) ||
+    (cp >= 0x4e00 && cp <= 0x9fff) ||
+    (cp >= 0xa000 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe4f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1f64f) ||
+    (cp >= 0x1f900 && cp <= 0x1f9ff) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  ) {
+    return 2;
+  }
+  return 1;
 }
 
+export function displayWidth(text) {
+  let width = 0;
+  for (const ch of stripAnsi(text)) width += codePointWidth(ch.codePointAt(0));
+  return width;
+}
+
+/** Potong teks per code point (tidak memutus surrogate pair) agar muat `limit` kolom. */
 export function clip(text, limit) {
   const s = String(text ?? '');
-  if (!limit || limit <= 0 || s.length <= limit) return s;
-  return `${s.slice(0, Math.max(1, limit - 1)).trimEnd()}…`;
+  if (!limit || limit <= 0) return s;
+  if (displayWidth(s) <= limit) return s;
+  const max = Math.max(1, limit - 1);
+  let width = 0;
+  let out = '';
+  for (const ch of s) {
+    const w = codePointWidth(ch.codePointAt(0));
+    if (width + w > max) break;
+    out += ch;
+    width += w;
+  }
+  return `${out.trimEnd()}…`;
 }
 
 export function parseIso(value) {

@@ -1,14 +1,17 @@
 {
   "name": "river-cli-api",
-  "version": "2.0.0",
-  "description": "rp — CLI dan API Node.js profesional untuk River Pilot: thread, akun, runtime, reasoning/effort, dan kontrol tool call, dengan permukaan API yang sama persis dengan harness.",
+  "version": "2.1.0",
+  "description": "rp — CLI dan API Node.js profesional untuk River Pilot: thread, akun, runtime, reasoning/effort, dan kontrol tool call, dengan permukaan API yang sama persis dengan harness, plus gateway OpenAI-compatible.",
   "type": "module",
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",
     "./client": "./src/client.js",
     "./harness": "./src/harness.js",
+    "./gateway": "./src/gateway.js",
     "./config": "./src/config.js",
+    "./format": "./src/format.js",
+    "./views": "./src/views.js",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -19,13 +22,17 @@
     "bin",
     "src",
     "scripts",
-    "README.md"
+    "docs",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=18.17"
   },
   "scripts": {
-    "test": "node --test tests/rp.test.js tests/gateway.test.js",
+    "test": "node --test tests/rp.test.js tests/gateway.test.js tests/hardening.test.js",
+    "lint": "node scripts/check.mjs",
     "serve": "node bin/rp.js serve",
     "start": "node bin/rp.js",
     "install:path": "node scripts/install.mjs",
@@ -35,7 +42,9 @@
     "river-pilot",
     "cli",
     "api",
-    "agents"
+    "agents",
+    "openai-compatible"
   ],
+  "author": "Superdev",
   "license": "MIT"
 }

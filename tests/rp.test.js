@@ -32,18 +32,20 @@ test('threadList meneruskan filter sebagai flag', async () => {
   ]);
 });
 
-test('create meneruskan model, effort, worktree, branch, key, wait', async () => {
-  const { harness, lastArgs } = makeHarness('{}');
+test('create meneruskan model, effort, worktree, branch, key, wait; prompt lewat stdin (T-2)', async () => {
+  const { harness, calls, lastArgs } = makeHarness('{}');
   await harness.create('kerjakan X', { model: 'river/m', effort: 'high', worktree: true, branch: 'feat/x', key: 'k1', wait: true, timeoutSecs: 120, title: 'T' });
   assert.deepEqual(lastArgs(), [
-    'cli', 'thread', 'new', 'kerjakan X', '--title', 'T', '--model', 'river/m', '--effort', 'high', '--worktree', '--branch', 'feat/x', '--key', 'k1', '--wait', '--timeout', '120', '--json',
+    'cli', 'thread', 'new', '-', '--title', 'T', '--model', 'river/m', '--effort', 'high', '--worktree', '--branch', 'feat/x', '--key', 'k1', '--wait', '--timeout', '120', '--json',
   ]);
+  assert.equal(calls[calls.length - 1].opts.input, 'kerjakan X', 'prompt dikirim lewat stdin, bukan argv');
 });
 
-test('send dengan steer, key, dan wait', async () => {
-  const { harness, lastArgs } = makeHarness('{}');
+test('send dengan steer, key, dan wait; prompt lewat stdin (T-2)', async () => {
+  const { harness, calls, lastArgs } = makeHarness('{}');
   await harness.send('abc', 'halo', { steer: true, key: 'k', wait: true, timeoutSecs: 30 });
-  assert.deepEqual(lastArgs(), ['cli', 'thread', 'send', 'abc', 'halo', '--steer', '--key', 'k', '--wait', '--timeout', '30', '--json']);
+  assert.deepEqual(lastArgs(), ['cli', 'thread', 'send', 'abc', '-', '--steer', '--key', 'k', '--wait', '--timeout', '30', '--json']);
+  assert.equal(calls[calls.length - 1].opts.input, 'halo');
 });
 
 test('wait meneruskan timeout', async () => {

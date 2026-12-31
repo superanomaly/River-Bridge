@@ -4,12 +4,13 @@
 import process from 'node:process';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 import { RiverPilot, EXIT } from '../src/client.js';
 import { Harness, HARNESS_MAP } from '../src/harness.js';
-import { DEFAULT_CONFIG, configPath, statePath, loadConfig, saveDefaultConfig, setConfigValue, readRiverConfigSummary, riverConfigPath } from '../src/config.js';
+import { DEFAULT_CONFIG, configPath, statePath, loadConfig, saveDefaultConfig, setConfigValue, unsetConfigValue, maskSecret, SECRET_KEYS, readRiverConfigSummary, riverConfigPath } from '../src/config.js';
 import { UsageError } from '../src/errors.js';
 import { createInk, clip, fmtRelative, fmtTime, pick, asText, toAscii, preferAscii } from '../src/format.js';
 import * as views from '../src/views.js';
@@ -105,8 +106,8 @@ PERCAKAPAN (Chief of Staff)
 THREAD
   threads                     daftar thread (--warp W --status S --placement P --unread --needs-human)  (alias: ls)
   show <thread> [-m N]        detail + pesan terakhir
-  new <pesan>                 thread baru (--title --cwd --model --effort --worktree --branch --host --key --flag --wait)
-  send <thread> <pesan>       kirim pesan (--steer --wait --key)
+  new <pesan|-> [--stdin | @file]  thread baru (--title --cwd --model --effort --worktree --branch --host --key --flag --wait)
+  send <thread> <pesan|-> [--stdin | @file]  kirim pesan (--steer --wait --key)
   wait <thread> <request>     tunggu balasan request (--timeout N)
   stop <thread>               hentikan turn yang berjalan
   move <thread> [active|backlog|retired] [--warp W]
@@ -153,14 +154,15 @@ LANTAI RENDAH (sama persis dengan harness)
 
 UTILITAS
   doctor                      cek exe, config, daemon, Chief of Staff, model
-  config [show|path|init]     kelola konfigurasi rp
+  config [show|path|init|set|unset]   kelola konfigurasi rp (show: rahasia disensor; --reveal untuk lengkap)
   key [show] [--reveal]       lihat kunci API gateway (sumber: env GATEWAY_API_KEY atau config gatewayApiKey)
-  key new                     buat kunci acak sk-rp-… dan simpan ke config rp
+  key new [--reveal]          buat kunci acak sk-rp-… dan simpan ke config rp (ditampilkan tersensor)
   key set <kunci>             simpan kunci pilihan Anda  ·  key clear  hapus kunci
   api                         peta padanan tool harness → perintah rp → metode API
-  serve [--port 8787] [--host 127.0.0.1] [--key K] [--gen-key] [--thread T] [--cwd D] [--timeout N]
-                              jalankan gateway OpenAI-compatible (/v1/chat/completions, /v1/responses, /v1/models, /v1/usage)
-                              auth: --key / GATEWAY_API_KEY / config gatewayApiKey; model default: gatewayModel
+  serve [--port 8787] [--host 127.0.0.1] [--key K] [--gen-key] [--no-auth] [--thread T] [--cwd D] [--timeout N]
+                              jalankan gateway OpenAI-compatible (/v1/chat/completions, /v1/completions, /v1/responses, /v1/models,
+                              /v1/threads, /v1/usage, /health). Kunci wajib (config gatewayApiKey / GATEWAY_API_KEY / --key / --gen-key);
+                              --no-auth eksplisit hanya untuk loopback; --host non-loopback tanpa kunci ditolak.
   usage [--limit N] [--json]  catatan pemakaian token gateway (.rp/usage.jsonl) + ringkasan per model/user
 
 Kode keluar sama dengan CLI River Pilot: 0 selesai · 1 gagal · 2 butuh Anda · 3 masih jalan · 64 pemakaian · 69 tak terjangkau · 70 ditolak.
@@ -171,6 +173,11 @@ function makeOptions(argv) {
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i];
+    if (tok === '--') {
+      // M-9: setelah `--` semua argumen milik perintah (tidak ada flag global yang dicuri).
+      rest.push(...argv.slice(i));
+      break;
+    }
     if (tok === '--json') {
       opts.json = true;
       continue;
@@ -213,6 +220,9 @@ function colorEnabled(opts, config) {
 let exitCode = 0;
 let asciiOut = false;
 
+// Perintah yang keluarannya sebagian besar konten pengguna: jangan di-ASCII-kan (R-1).
+const CONTENT_COMMANDS = new Set(['say', 'last', 'chief', 'show', 'transcript', 'search', 'raw', 'exec', 'call', 'key', 'usage', 'config', 'api']);
+
 function out(text = '') {
   const line = String(text);
   process.stdout.write(`${asciiOut ? toAscii(line) : line}\n`);
@@ -220,6 +230,65 @@ function out(text = '') {
 
 function err(text = '') {
   process.stderr.write(`${text}\n`);
+}
+
+const MAX_STDIN_BYTES = 1024 * 1024; // batas 1 MiB (sama dengan River Pilot `exec -i`)
+
+/** Baca seluruh stdin sebagai UTF-8 dengan batas ukuran (R-13). */
+function readStdinText(limit = MAX_STDIN_BYTES) {
+  let buf;
+  try {
+    buf = readFileSync(0);
+  } catch {
+    buf = Buffer.alloc(0);
+  }
+  if (buf.length > limit) throw new UsageError(`stdin terlalu besar (${buf.length} byte > ${limit} byte)`);
+  return buf.toString('utf8');
+}
+
+/**
+ * Ambil pesan dari argumen posisional, stdin (`--stdin` / `-`), atau berkas (`@path`).
+ * Menghindari ENAMETOOLONG: pesan panjang tetap dikirim lewat stdin (T-2).
+ */
+function resolveMessage(parts, { stdin = false } = {}) {
+  if (stdin || (parts.length === 1 && (parts[0] === '-' || parts[0] === '@-'))) {
+    return readStdinText().replace(/\r?\n$/, '');
+  }
+  if (parts.length === 1 && parts[0].startsWith('@') && parts[0] !== '@-') {
+    const file = parts[0].slice(1);
+    let stat;
+    try {
+      stat = fs.statSync(file);
+    } catch {
+      throw new UsageError(`berkas pesan tidak ditemukan: ${file}`);
+    }
+    if (stat.size > MAX_STDIN_BYTES) throw new UsageError(`berkas pesan terlalu besar (${stat.size} byte > ${MAX_STDIN_BYTES} byte): ${file}`);
+    return fs.readFileSync(file, 'utf8');
+  }
+  return parts.join(' ');
+}
+
+const EFFORT_VALUES = ['low', 'medium', 'high', 'max'];
+function checkEffort(effort) {
+  if (effort === undefined || effort === null || effort === '') return undefined;
+  const value = String(effort).toLowerCase();
+  if (!EFFORT_VALUES.includes(value)) throw new UsageError(`effort harus salah satu dari: ${EFFORT_VALUES.join(', ')} (diberi: ${effort})`);
+  return value;
+}
+
+/** Konversi nilai string CLI ke tipe JSON sederhana untuk `rp config set`. */
+function coerceConfigValue(raw) {
+  const s = String(raw);
+  if (s === 'true') return true;
+  if (s === 'false') return false;
+  if (s === 'null') return null;
+  if (s.trim() !== '' && Number.isFinite(Number(s))) return Number(s);
+  return s;
+}
+
+function isLoopbackHost(host) {
+  const h = String(host ?? '').trim().toLowerCase();
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
 }
 
 function finish(result, { jsonMode, render }) {
@@ -248,11 +317,10 @@ async function main() {
   const command = rest[0];
   const args = rest.slice(1);
   // Di konsol Windows lama (tanpa UTF-8) glyph Unicode diganti padanan ASCII.
-  asciiOut = !opts.json && rest[0] !== 'raw' && preferAscii();
+  asciiOut = !opts.json && rest[0] !== 'raw' && !CONTENT_COMMANDS.has(rest[0]) && preferAscii();
 
   if (!command || command === 'help' || command === '--help' || command === '-h') {
     out(HELP);
-    exitCode = command ? EXIT.OK : EXIT.OK;
     return;
   }
   if (command === '--version' || command === '-v') {
@@ -757,10 +825,11 @@ async function main() {
       if (sub === 'new' || sub === 'generate' || sub === 'gen') {
         const key = `sk-rp-${crypto.randomBytes(24).toString('hex')}`;
         const file = setConfigValue('gatewayApiKey', key, { file: opts.config });
-        if (opts.json || o.json) out(JSON.stringify({ key, path: file }));
+        if (opts.json || o.json) out(JSON.stringify({ key: o.reveal ? key : maskSecret(key), path: file, masked: !o.reveal }));
         else {
-          out(key);
+          out(o.reveal ? key : maskSecret(key));
           out(ink.paint(`disimpan ke ${file}`, 'gray'));
+          if (!o.reveal) out(ink.paint('(pakai `rp key new --reveal` untuk melihat lengkap; atau lihat dengan `rp key show --reveal`)', 'gray'));
           out('Pakai:  -H "Authorization: Bearer <kunci>"   (atau set GATEWAY_API_KEY=<kunci>)');
         }
         return;
@@ -779,15 +848,23 @@ async function main() {
         return;
       }
       // show
+      // T-3: JSON juga disensor kecuali --reveal.
       if (opts.json || o.json) {
-        out(JSON.stringify({ active: active || null, source, configKey: cfgKey || null, envKey: envKey || null, file: cfgFile }));
+        out(JSON.stringify({
+          active: active ? (o.reveal ? active : maskSecret(active)) : null,
+          source,
+          configKey: cfgKey ? (o.reveal ? cfgKey : maskSecret(cfgKey)) : null,
+          envKey: envKey ? (o.reveal ? envKey : maskSecret(envKey)) : null,
+          revealed: Boolean(o.reveal),
+          file: cfgFile,
+        }));
         return;
       }
       if (!active) {
         out('Belum ada kunci gateway.');
         out('Buat dengan:  rp key new       (disimpan di config rp, dipakai `rp serve`)');
         out('Atau set env:  GATEWAY_API_KEY=rahasia   (dipakai `rp serve` dan dicek saat request)');
-        out('Tanpa kunci, gateway bind 127.0.0.1 dan menerima request tanpa Authorization (hanya lokal).');
+        out('`rp serve` menolak berjalan tanpa kunci; pakai --no-auth untuk loopback tanpa auth.');
         return;
       }
       out(`kunci     ${o.reveal ? active : `${active.slice(0, 8)}…${active.slice(-4)}`}`);
@@ -800,7 +877,7 @@ async function main() {
     // ---------------------------------------------- gateway OpenAI-compatible -- //
     case 'serve':
     case 'gateway': {
-      const o = parseOpts(args, { flags: ['gen-key'], values: ['port', 'host', 'key', 'timeout', 'thread', 'cwd'] });
+      const o = parseOpts(args, { flags: ['gen-key', 'no-auth'], values: ['port', 'host', 'key', 'timeout', 'thread', 'cwd'] });
       const port = Number(o.port ?? process.env.RP_GATEWAY_PORT ?? config.gatewayPort ?? 8787);
       const host = o.host ?? process.env.RP_GATEWAY_HOST ?? config.gatewayHost ?? '127.0.0.1';
       let keyInfo = '';
@@ -813,6 +890,20 @@ async function main() {
       } else if (apiKey) {
         keyInfo = o.key ? '--key' : process.env.GATEWAY_API_KEY || process.env.RP_GATEWAY_API_KEY ? 'env GATEWAY_API_KEY' : `config ${cfgFile}`;
       }
+      // K-1/T-1: tanpa kunci hanya boleh lewat --no-auth eksplisit, dan hanya di loopback.
+      const allowNoAuth = Boolean(o['no-auth']);
+      if (!apiKey && !allowNoAuth) {
+        err('rp: gateway menolak berjalan tanpa kunci API.');
+        err('  Buat kunci:  rp key new       (atau set GATEWAY_API_KEY, atau --key K, atau --gen-key)');
+        err('  Untuk pengembangan lokal tanpa auth: tambahkan --no-auth (loopback saja).');
+        exitCode = EXIT.USAGE;
+        return;
+      }
+      if (!apiKey && allowNoAuth && !isLoopbackHost(host)) {
+        err(`rp: --no-auth hanya boleh untuk loopback, bukan ${host}.`);
+        exitCode = EXIT.USAGE;
+        return;
+      }
       const gatewayConfig = {
         ...config,
         gatewayThread: o.thread ?? config.gatewayThread,
@@ -822,17 +913,23 @@ async function main() {
         harness: h,
         config: gatewayConfig,
         apiKey,
+        allowNoAuth,
         defaultTimeoutSecs: Number(o.timeout) > 0 ? Number(o.timeout) : 300,
       });
       await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(port, host, resolve);
       });
+      // M-12: batas waktu + penutupan paksa koneksi keep-alive/SSE agar Ctrl-C tidak menggantung.
+      server.headersTimeout = 60_000;
+      server.requestTimeout = 0;
+      server.keepAliveTimeout = 65_000;
       out('Gateway OpenAI-compatible berjalan:');
       out(`  http://${host}:${port}/v1`);
       out(`  model          ${gatewayConfig.gatewayModel || gatewayConfig.defaultModel || '(bawaan River Pilot)'}`);
       out(`  thread         ${gatewayConfig.gatewayThread}`);
-      out(`  auth           ${apiKey ? `Bearer aktif (${keyInfo || 'kunci'})` : 'TANPA kunci (jalankan `rp key new` atau set GATEWAY_API_KEY)'}`);
+      out(`  auth           ${apiKey ? `Bearer aktif (${keyInfo || 'kunci'})` : 'TANPA auth (--no-auth, loopback saja)'}`);
+      if (!isLoopbackHost(host)) out('  peringatan     bind ke non-loopback; perlakukan kunci seperti rahasia jaringan');
       out('');
       out('Contoh:');
       out(`  curl http://${host}:${port}/v1/chat/completions \\`);
@@ -842,7 +939,12 @@ async function main() {
       out('');
       out('Tekan Ctrl-C untuk berhenti.');
       await new Promise((resolve) => {
-        const stop = () => server.close(() => resolve());
+        const stop = () => {
+          server.close(() => resolve());
+          server.closeIdleConnections?.();
+          server.closeAllConnections?.();
+          setTimeout(resolve, 2000).unref?.();
+        };
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);
       });
@@ -855,7 +957,7 @@ async function main() {
       const o = parseOpts(args, { flags: [], values: ['limit'] });
       const log = new UsageLog(statePath('usage.jsonl'));
       const rows = log.entries();
-      const summary = log.summary();
+      const summary = log.summary(rows); // R-3: baca berkas sekali
       if (opts.json || o.json) {
         out(JSON.stringify({ file: log.file, summary, entries: rows }, null, 2));
         return;
@@ -900,7 +1002,7 @@ async function main() {
       } else {
         out(views.renderDoctor(report, { ink }));
       }
-      exitCode = report.lines.every((l) => l.ok) ? EXIT.OK : EXIT.FAIL;
+      exitCode = report.lines.every((l) => l.ok || l.warn) ? EXIT.OK : EXIT.FAIL;
       return;
     }
 
@@ -917,18 +1019,39 @@ async function main() {
         return;
       }
       if (sub === 'show') {
-        const loaded = loadConfig();
+        const reveal = args.includes('--reveal');
+        const loaded = loadConfig(process.env, process.platform, opts.config ? path.resolve(opts.config) : null);
+        if (loaded.warnings?.length) for (const w of loaded.warnings) err(`rp: peringatan config: ${w}`);
+        // T-3: rahasia disensor di keluaran default.
+        const shown = { ...loaded.config };
+        for (const k of SECRET_KEYS) if (shown[k]) shown[k] = maskSecret(shown[k], { reveal });
         out(loaded.path);
-        out(JSON.stringify(loaded.config, null, 2));
+        out(JSON.stringify(shown, null, 2));
+        if (!reveal && SECRET_KEYS.some((k) => loaded.config[k])) out(ink.paint('(rahasia disensor; pakai `rp config show --reveal` untuk melihat lengkap)', 'gray'));
         const summary = readRiverConfigSummary();
         if (summary) {
           out('');
-          out(`config River Pilot: ${summary.path}`);
+          out(`config River Pilot (ringkasan, read-only): ${summary.path}`);
           if (summary.signIns.length) out(`  sign in: ${summary.signIns.join(', ')}`);
         }
         return;
       }
-      throw new UsageError('pakai: rp config [show|path|init]');
+      if (sub === 'set') {
+        const key = args[1];
+        const value = args[2];
+        if (!key) throw new UsageError('pakai: rp config set <kunci> <nilai>');
+        const file = setConfigValue(key, coerceConfigValue(value ?? ''), { file: opts.config });
+        out(`disimpan: ${key} → ${file}`);
+        return;
+      }
+      if (sub === 'unset') {
+        const key = args[1];
+        if (!key) throw new UsageError('pakai: rp config unset <kunci>');
+        const file = unsetConfigValue(key, { file: opts.config });
+        out(`dihapus: ${key} → ${file}`);
+        return;
+      }
+      throw new UsageError('pakai: rp config [show|path|init|set|unset]');
     }
 
     case 'api': {
@@ -996,7 +1119,8 @@ async function runDoctor(client, h, { ink, now }) {
     if (t.ok && Array.isArray(t.json)) {
       add(true, 'cli → daemon', `terhubung · ${t.json.length} thread`);
       const chief = t.json.find((x) => x.title === 'Chief of Staff');
-      add(Boolean(chief), 'Chief of Staff', chief ? `${chief.title} · ${chief.status} · ${String(chief.id).slice(0, 8)}` : 'tidak ditemukan');
+      // R-2: Chief of Staff tidak wajib (bisa di-rename/retire); ketiadaannya hanya peringatan.
+      add(Boolean(chief), 'Chief of Staff', chief ? `${chief.title} · ${chief.status} · ${String(chief.id).slice(0, 8)}` : 'tidak ada thread berjudul "Chief of Staff" (info saja)', !chief);
     } else {
       add(false, 'cli → daemon', (t.stderr || 'gagal').trim().split('\n')[0]);
     }

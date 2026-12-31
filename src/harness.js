@@ -7,6 +7,25 @@
 import { fieldArgs } from './format.js';
 import { EXIT } from './errors.js';
 
+// Batas panjang pesan yang dikirim ke River Pilot (via stdin). Di atas ini ditolak dengan
+// pesan jelas sebelum spawn — bukan error ENAMETOOLONG/ E2BIG dari OS (temuan T-2).
+export const MAX_PROMPT_BYTES = 1024 * 1024;
+
+function promptTooLong(text) {
+  const size = Buffer.byteLength(String(text ?? ''), 'utf8');
+  if (size <= MAX_PROMPT_BYTES) return null;
+  return {
+    code: EXIT.USAGE,
+    signal: null,
+    stdout: '',
+    stderr: `rp: pesan terlalu panjang (${size} byte > ${MAX_PROMPT_BYTES} byte / 1 MiB) — pecah menjadi beberapa pesan\n`,
+    json: null,
+    ok: false,
+    timedOut: false,
+    truncated: false,
+  };
+}
+
 export class Harness {
   constructor(client) {
     this.client = client;
@@ -109,21 +128,32 @@ export class Harness {
 
   /** Kirim pesan ke Chief of Staff; `--wait` bawaan agar perilakunya sama dengan harness. */
   chiefSay(message, { wait = true, timeoutSecs, thread, key } = {}) {
-    const text = message === undefined || message === null || message === '' ? '-' : String(message);
-    const args = ['chief', text];
+    const raw = message === undefined || message === null || message === '' ? '-' : String(message);
+    // Teks panjang / diawali `-` / multi-baris dikirim lewat stdin (`-`), bukan argv.
+    const useStdin = raw === '-' || raw.startsWith('-') || raw.includes('\n') || Buffer.byteLength(raw, 'utf8') > 2000;
+    const args = ['chief', useStdin ? '-' : raw];
     if (thread) args.push('--thread', String(thread));
     if (key) args.push('--key', String(key));
     if (wait) {
       const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
       args.push('--wait', '--timeout', String(limit));
     }
-    return this.client.cli(args, { input: text === '-' ? undefined : undefined });
+    if (useStdin && raw !== '-') {
+      const tooLong = promptTooLong(raw);
+      if (tooLong) return Promise.resolve(tooLong);
+    }
+    return this.client.cli(args, useStdin && raw !== '-' ? { input: raw } : undefined);
   }
 
   // ----------------------------------------------------------------- thread -- //
-  create(message, { cwd, title, model, effort, worktree, branch, key, wait, timeoutSecs, host, flags, target } = {}) {
-    const text = message === undefined || message === null || message === '' ? '-' : String(message);
-    const args = ['thread', 'new', text];
+  /** Kirim pesan ke thread lewat stdin (`-`) agar prompt panjang tidak kena ENAMETOOLONG (T-2). */
+  create(message, { cwd, title, model, effort, worktree, branch, key, wait, timeoutSecs, host, flags } = {}) {
+    const text = message === undefined || message === null || message === '' ? '' : String(message);
+    if (text !== '') {
+      const tooLong = promptTooLong(text);
+      if (tooLong) return Promise.resolve(tooLong);
+    }
+    const args = ['thread', 'new', '-'];
     if (host) args.push('--host', String(host));
     if (cwd) args.push('--cwd', String(cwd));
     if (title) args.push('--title', String(title));
@@ -137,19 +167,23 @@ export class Harness {
       const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
       args.push('--wait', '--timeout', String(limit));
     }
-    return this.client.cli(args);
+    return this.client.cli(args, text === '' ? undefined : { input: text });
   }
 
   send(thread, message, { steer = false, wait = false, key, timeoutSecs } = {}) {
-    const text = message === undefined || message === null || message === '' ? '-' : String(message);
-    const args = ['thread', 'send', String(thread), text];
+    const text = message === undefined || message === null ? '' : String(message);
+    if (text !== '') {
+      const tooLong = promptTooLong(text);
+      if (tooLong) return Promise.resolve(tooLong);
+    }
+    const args = ['thread', 'send', String(thread), '-'];
     if (steer) args.push('--steer');
     if (key) args.push('--key', String(key));
     if (wait) {
       const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
       args.push('--wait', '--timeout', String(limit));
     }
-    return this.client.cli(args);
+    return this.client.cli(args, text === '' ? undefined : { input: text });
   }
 
   wait(thread, request, { timeoutSecs } = {}) {
@@ -201,7 +235,13 @@ export class Harness {
       if (!modelValue) modelValue = String(t.model ?? '');
       if (!effortValue) effortValue = String(t.effort ?? '');
       if (!modelValue) {
-        return { code: current.code || 1, ok: false, json: current.json, stdout: current.stdout, stderr: `${current.stderr}rp: model thread tidak diketahui; berikan --model` };
+        return {
+          code: current.code || 1,
+          ok: false,
+          json: current.json,
+          stdout: current.stdout,
+          stderr: `${current.stderr ? `${current.stderr.endsWith('\n') ? current.stderr : `${current.stderr}\n`}` : ''}rp: model thread tidak diketahui; berikan --model\n`,
+        };
       }
     }
     const fields = { id: String(thread), model: modelValue };
@@ -221,9 +261,27 @@ export class Harness {
       const pending = await this.waiting(thread);
       const approval = pending.json?.approval ?? null;
       const requests = Array.isArray(pending.json?.requests) ? pending.json.requests : [];
-      const first = requests[0];
-      const found = approval?.id ?? approval?.request ?? (typeof first === 'string' ? first : first?.id ?? first?.request);
-      if (found) requestId = String(found);
+      const ids = [];
+      const approvalId = approval?.id ?? approval?.request;
+      if (approvalId) ids.push(String(approvalId));
+      for (const r of requests) {
+        const id = typeof r === 'string' ? r : r?.id ?? r?.request;
+        if (id && !ids.includes(String(id))) ids.push(String(id));
+      }
+      // M-13: jangan menebak bila ada lebih dari satu permintaan tertunda.
+      if (ids.length > 1) {
+        return {
+          code: EXIT.USAGE,
+          signal: null,
+          stdout: '',
+          stderr: `rp: ada ${ids.length} permintaan tool call tertunda (${ids.join(', ')}); pilih dengan --request <id>\n`,
+          json: null,
+          ok: false,
+          timedOut: false,
+          truncated: false,
+        };
+      }
+      if (ids.length === 1) requestId = ids[0];
     }
     if (!requestId) {
       return {
@@ -234,6 +292,7 @@ export class Harness {
         json: null,
         ok: false,
         timedOut: false,
+        truncated: false,
       };
     }
     const fields = { id: String(thread), allow: Boolean(allow), request: requestId };
