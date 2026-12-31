@@ -1,0 +1,166 @@
+import { EXIT } from '../errors.js';
+import { httpError } from './http.js';
+import { randomId } from './ids.js';
+
+const BUSY_MIN_MS = 1000;
+const ID_BYTES = 3;
+
+function busyError(threadId) {
+  return httpError(`thread ${threadId} masih berjalan sejak permintaan sebelumnya; coba lagi nanti`, {
+    statusCode: 409,
+    kind: 'invalid_request',
+    code: 'thread_busy',
+    param: 'thread_id',
+    rpInfo: { thread_id: threadId },
+  });
+}
+
+function timeoutError({ threadId, requestId, limit }) {
+  return httpError(`thread ${threadId} belum selesai dalam ${limit} detik; thread masih berjalan di River Pilot`, {
+    statusCode: 504,
+    kind: 'timeout',
+    code: 'gateway_timeout',
+    rpInfo: { thread_id: threadId, request_id: requestId, outcome: 'timeout' },
+  });
+}
+
+export function createConversationService({ harness, settings, threadMap, threads, locks, clock = () => Date.now(), warn = () => {} }) {
+  const busyUntil = new Map();
+
+  async function measureReasoning(threadId, sinceIso) {
+    if (typeof harness.transcript !== 'function' || !threadId) return '';
+    try {
+      const result = await harness.transcript(threadId);
+      const items = Array.isArray(result?.json?.items) ? result.json.items : [];
+      return items
+        .filter((item) => item && item.kind === 'reasoning' && (!sinceIso || String(item.at ?? '') >= sinceIso))
+        .map((item) => String(item.text ?? ''))
+        .join('\n');
+    } catch (error) {
+      warn(`transcript reasoning gagal untuk thread ${threadId}: ${error?.message ?? error}`);
+      return '';
+    }
+  }
+
+  function threadTitle({ key, user, conversationId }) {
+    if (key === 'shared') return settings.thread;
+    if (user) return `${settings.thread} · ${user}`;
+    if (conversationId) return `${settings.thread} · ${conversationId}`;
+    return `${settings.thread} · ${randomId(ID_BYTES)}`;
+  }
+
+  function settingsPatch(threadId, route, windowTokens) {
+    const state = threads.threadState.get(threadId) ?? null;
+    const patch = {};
+    if (windowTokens > 0 && state?.contextWindow !== windowTokens) patch.contextWindow = windowTokens;
+    if (state) {
+      if (route.model && state.model && state.model !== route.model) patch.model = route.model;
+      if (route.effort && state.effort && state.effort !== route.effort) patch.effort = route.effort;
+      return patch;
+    }
+    if (route.model) patch.model = route.model;
+    if (route.effort) patch.effort = route.effort;
+    return patch;
+  }
+
+  function assertNotBusy(threadId) {
+    if (!threadId) return;
+    const until = busyUntil.get(threadId);
+    if (until && clock() < until) throw busyError(threadId);
+    busyUntil.delete(threadId);
+  }
+
+  function waitedResult(waited, { threadId, requestId, limit }) {
+    if (waited.code === EXIT.STILL_RUNNING) {
+      busyUntil.set(threadId, clock() + Math.max(BUSY_MIN_MS, limit * 1000));
+      throw timeoutError({ threadId, requestId, limit });
+    }
+    const data = waited.json ?? {};
+    if (waited.code === EXIT.NEEDS_YOU) {
+      return {
+        outcome: 'needs_you',
+        threadId,
+        requestId,
+        reply: String(data.reply ?? ''),
+        question: data.question ?? null,
+        approval: data.approval ?? null,
+        waited,
+        data,
+      };
+    }
+    if (!waited.ok) throw httpError(waited.stderr?.trim() || 'thread gagal', { statusCode: 502, kind: 'upstream' });
+    return { outcome: data.outcome ?? 'replied', threadId, requestId, reply: String(data.reply ?? ''), waited, data };
+  }
+
+  async function converse({ prompt, route, cwd, worktree, branch, flags, threadHint, user, conversationId, timeoutSecs, contextWindow }) {
+    const key = threads.conversationKey({ threadHint, user, conversationId });
+    const windowTokens = Number(contextWindow) > 0 ? Number(contextWindow) : 0;
+    let knownThreadId = threadHint ? String(threadHint) : null;
+    if (!knownThreadId && key) knownThreadId = threadMap.get(key);
+
+    const work = async () => {
+      let requestId;
+      let fresh = false;
+      let threadId = threadHint ? String(threadHint) : null;
+      if (!threadId && key) threadId = threadMap.get(key);
+      assertNotBusy(threadId);
+
+      const spawn = async () => {
+        const created = await threads.createThread({
+          title: threadTitle({ key, user, conversationId }),
+          model: route.model,
+          effort: route.effort,
+          cwd,
+          worktree,
+          branch,
+          flags,
+          prompt,
+        });
+        threadId = created.threadId;
+        requestId = created.requestId;
+        fresh = true;
+        threads.threadState.set(threadId, { model: route.model || null, effort: route.effort || null, contextWindow: 0 });
+        if (key) threadMap.set(key, threadId);
+      };
+
+      if (!threadId && key === 'shared') {
+        const existing = await threads.findThreadByTitle(settings.thread);
+        if (existing) {
+          threadId = existing;
+          threadMap.set(key, threadId);
+        }
+      }
+
+      if (!threadId) {
+        await spawn();
+      } else {
+        const patch = settingsPatch(threadId, route, windowTokens);
+        if (Object.keys(patch).length) await threads.applyThreadSettings(threadId, patch);
+        const sent = await harness.send(threadId, prompt, { key: undefined });
+        if (sent.ok && sent.json?.requestId) {
+          requestId = sent.json.requestId;
+        } else {
+          if (threadHint) {
+            const message = sent.stderr?.trim() || `thread ${threadId} tidak bisa dikirimi pesan`;
+            throw httpError(message, { statusCode: 502, kind: 'upstream' });
+          }
+          if (key) threadMap.remove(key);
+          await spawn();
+        }
+      }
+
+      const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : settings.timeoutSecs;
+      const waited = await harness.wait(threadId, requestId, { timeoutSecs: limit });
+      await threads.afterReply(threadId, { fresh, contextWindow: windowTokens });
+      return waitedResult(waited, { threadId, requestId, limit });
+    };
+
+    const lockIds = [];
+    if (key) lockIds.push(`key:${key}`);
+    if (knownThreadId) lockIds.push(`thread:${knownThreadId}`);
+    if (!lockIds.length) return work();
+    return locks.withLocks(lockIds, work);
+  }
+
+  return { converse, measureReasoning, busyUntil };
+}
