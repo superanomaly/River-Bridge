@@ -1,7 +1,8 @@
 import { mapEffort, rawEffort, resolveEffort } from './effort.js';
+import { createDeltaEmitter } from './delta-stream.js';
 import { httpError } from './http.js';
 import { buildPrompt, normalizeToolChoice, normalizeTools, parseToolCalls } from './prompt.js';
-import { trimMessages, truncateToTokens, usageFrom } from './tokens.js';
+import { trimMessages, truncateToTokens, usageFrom, safeLiveContentChars } from './tokens.js';
 
 const DEFAULT_DIALECT = 'chat';
 const TOOL_SCHEMA_REQUIRED_DIALECTS = new Set(['chat', 'completions']);
@@ -85,6 +86,7 @@ export function createCompletionService({ settings, threads, conversation, route
       conversationId: context.conversationId,
       timeoutSecs: context.timeoutSecs,
       contextWindow: 0,
+      onDelta: context.onDelta,
     });
     context.result = retry;
     const calls = parseToolCalls(retry.reply, tools.map((tool) => tool.name));
@@ -100,12 +102,21 @@ export function createCompletionService({ settings, threads, conversation, route
     return calls;
   }
 
-  async function run({ body = {}, rp = {}, messages, modelInput, dialect = DEFAULT_DIALECT }) {
+  async function run({ body = {}, rp = {}, messages, modelInput, dialect = DEFAULT_DIALECT, onDelta = null }) {
     const effortRequested = parseEffort(body, rp);
     const route = await router.resolveRoute(modelInput, effortRequested);
     const maxTokens = readMaxTokens({ body, rp, settings });
     const contextWindow = readContextWindow({ body, rp, settings });
     const { tools, toolChoice } = readTools(body, dialect);
+    const mustCall = requiresToolCall(toolChoice);
+    const emit = typeof onDelta === 'function'
+      ? createDeltaEmitter({
+          onDelta,
+          guardToolCall: tools.length > 0,
+          holdAlways: mustCall,
+          maxContentChars: safeLiveContentChars(maxTokens),
+        }).emit
+      : null;
 
     const promptBudget = contextWindow > 0 ? Math.max(1, contextWindow - maxTokens) : 0;
     const budgetMessages = promptBudget > 0 ? trimMessages(messages, promptBudget) : messages;
@@ -133,6 +144,7 @@ export function createCompletionService({ settings, threads, conversation, route
       conversationId: conversationId ? String(conversationId) : '',
       timeoutSecs,
       contextWindow,
+      onDelta: emit,
     };
     let result = await conversation.converse({ prompt, ...context });
 
@@ -155,7 +167,8 @@ export function createCompletionService({ settings, threads, conversation, route
       text = cut.text;
       truncated = cut.truncated;
     }
-    const reasoningText = await conversation.measureReasoning(result.threadId, startedAt);
+    const streamed = !context.result && result.transcript && result.transcript.polls > 0 ? result.transcript.reasoning : null;
+    const reasoningText = streamed !== null ? streamed : await conversation.measureReasoning(result.threadId, startedAt);
     const usage = usageFrom({ prompt, reply: result.reply || text, reasoning: reasoningText });
     const finishReason = toolCalls ? 'tool_calls' : truncated ? 'length' : 'stop';
     const effectiveEffort = route.effort ?? settings.defaultEffort ?? null;
@@ -165,6 +178,7 @@ export function createCompletionService({ settings, threads, conversation, route
       toolCalls,
       text,
       truncated,
+      reasoning: reasoningText,
       usage,
       finishReason,
       durationMs,

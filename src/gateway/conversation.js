@@ -1,6 +1,7 @@
 import { EXIT } from '../errors.js';
 import { httpError } from './http.js';
 import { randomId } from './ids.js';
+import { createTranscriptPoller } from './stream-poller.js';
 
 const BUSY_MIN_MS = 1000;
 const ID_BYTES = 3;
@@ -92,13 +93,14 @@ export function createConversationService({ harness, settings, threadMap, thread
     return { outcome: data.outcome ?? 'replied', threadId, requestId, reply: String(data.reply ?? ''), waited, data };
   }
 
-  async function converse({ prompt, route, cwd, worktree, branch, flags, threadHint, user, conversationId, timeoutSecs, contextWindow }) {
+  async function converse({ prompt, route, cwd, worktree, branch, flags, threadHint, user, conversationId, timeoutSecs, contextWindow, onDelta = null }) {
     const key = threads.conversationKey({ threadHint, user, conversationId });
     const windowTokens = Number(contextWindow) > 0 ? Number(contextWindow) : 0;
     let knownThreadId = threadHint ? String(threadHint) : null;
     if (!knownThreadId && key) knownThreadId = threadMap.get(key);
 
     const work = async () => {
+      const turnStartedAt = new Date(clock()).toISOString();
       let requestId;
       let fresh = false;
       let threadId = threadHint ? String(threadHint) : null;
@@ -150,9 +152,21 @@ export function createConversationService({ harness, settings, threadMap, thread
       }
 
       const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : settings.timeoutSecs;
-      const waited = await harness.wait(threadId, requestId, { timeoutSecs: limit });
+      const poller = typeof onDelta === 'function' && settings.streamPollMs > 0
+        ? createTranscriptPoller({ harness, threadId, sinceIso: turnStartedAt, intervalMs: settings.streamPollMs, onDelta, warn })
+        : null;
+      poller?.start();
+      let waited;
+      try {
+        waited = await harness.wait(threadId, requestId, { timeoutSecs: limit });
+      } finally {
+        if (poller) await poller.stop();
+      }
+      if (poller) await poller.finalize();
+      const transcript = poller ? poller.snapshot() : null;
       await threads.afterReply(threadId, { fresh, contextWindow: windowTokens });
-      return waitedResult(waited, { threadId, requestId, limit });
+      const result = waitedResult(waited, { threadId, requestId, limit });
+      return transcript ? { ...result, transcript } : result;
     };
 
     const lockIds = [];

@@ -27,6 +27,7 @@ export function buildChatCompletion(out, { id, created }) {
           role: 'assistant',
           content: out.toolCalls ? null : out.text,
           ...(out.toolCalls ? { tool_calls: out.toolCalls } : {}),
+          ...(out.reasoning ? { reasoning_content: out.reasoning } : {}),
           ...(out.effort ? { reasoning_effort: out.effort } : {}),
         },
         finish_reason: out.finishReason,
@@ -55,35 +56,6 @@ export function buildTextCompletion(out, { id, created }) {
     system_fingerprint: SYSTEM_FINGERPRINT,
     x_river_pilot: threadInfo(out),
   };
-}
-
-export function sseChat(res, out, completion, { includeUsage = false } = {}) {
-  const send = (chunk) => res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-  const { id, created, model } = completion;
-  const base = { id, object: 'chat.completion.chunk', created, model, system_fingerprint: SYSTEM_FINGERPRINT };
-  const chunk = (delta, finishReason) => ({ ...base, choices: [{ index: 0, delta, finish_reason: finishReason, logprobs: null }] });
-  send(chunk({ role: 'assistant' }, null));
-  if (out.toolCalls) {
-    out.toolCalls.forEach((call, index) => {
-      send(chunk({ tool_calls: [{ index, id: call.id, type: 'function', function: call.function }] }, null));
-    });
-  } else if (out.text) {
-    send(chunk({ content: out.text }, null));
-  }
-  send(chunk({}, out.finishReason));
-  if (includeUsage) send({ ...base, choices: [], usage: out.usage });
-  res.write('data: [DONE]\n\n');
-  res.end();
-}
-
-export function sseTextCompletion(res, out, { id, created }) {
-  const base = { id, object: 'text_completion', created, model: out.model, system_fingerprint: SYSTEM_FINGERPRINT };
-  if (out.text) {
-    res.write(`data: ${JSON.stringify({ ...base, choices: [{ text: out.text, index: 0, logprobs: null, finish_reason: null }] })}\n\n`);
-  }
-  res.write(`data: ${JSON.stringify({ ...base, choices: [{ text: '', index: 0, logprobs: null, finish_reason: out.finishReason }], usage: out.usage })}\n\n`);
-  res.write('data: [DONE]\n\n');
-  res.end();
 }
 
 function functionCallItem(item) {
@@ -144,25 +116,39 @@ export function inputToMessages(input, instructions) {
   return messages;
 }
 
-export function responsePayload(out, id, createdAt) {
-  const output = out.toolCalls
-    ? out.toolCalls.map((call) => ({
+function reasoningItem(out, { reasoningId } = {}) {
+  if (!out.reasoning) return null;
+  return {
+    id: reasoningId ?? `rs_${randomId(ITEM_ID_BYTES)}`,
+    type: 'reasoning',
+    summary: [{ type: 'summary_text', text: out.reasoning }],
+  };
+}
+
+export function responsePayload(out, id, createdAt, { reasoningId, messageId } = {}) {
+  const output = [];
+  const reasoningEntry = reasoningItem(out, { reasoningId });
+  if (reasoningEntry) output.push(reasoningEntry);
+  if (out.toolCalls) {
+    for (const call of out.toolCalls) {
+      output.push({
         id: `fc_${randomId(ITEM_ID_BYTES)}`,
         type: 'function_call',
         status: 'completed',
         call_id: call.id,
         name: call.function.name,
         arguments: call.function.arguments,
-      }))
-    : [
-        {
-          id: `msg_${randomId(ITEM_ID_BYTES)}`,
-          type: 'message',
-          status: out.truncated ? 'incomplete' : 'completed',
-          role: 'assistant',
-          content: out.text ? [{ type: 'output_text', text: out.text, annotations: [] }] : [],
-        },
-      ];
+      });
+    }
+  } else {
+    output.push({
+      id: messageId ?? `msg_${randomId(ITEM_ID_BYTES)}`,
+      type: 'message',
+      status: out.truncated ? 'incomplete' : 'completed',
+      role: 'assistant',
+      content: out.text ? [{ type: 'output_text', text: out.text, annotations: [] }] : [],
+    });
+  }
   const incomplete = Boolean(out.truncated);
   return {
     id,
@@ -190,20 +176,4 @@ export function responsePayload(out, id, createdAt) {
     },
     x_river_pilot: threadInfo(out, { ...(out.truncated ? { truncated: true } : {}) }),
   };
-}
-
-export function sseResponses(res, out, payload) {
-  let sequence = 0;
-  const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence++, ...data })}\n\n`);
-  send('response.created', { response: { ...payload, status: 'in_progress', output: [] } });
-  if (out.toolCalls) {
-    for (const item of payload.output) send('response.output_item.added', { output_index: 0, item });
-    for (const item of payload.output) send('response.output_item.done', { output_index: 0, item });
-  } else {
-    send('response.output_item.added', { output_index: 0, item: payload.output[0] });
-    if (out.text) send('response.output_text.delta', { item_id: payload.output[0].id, output_index: 0, content_index: 0, delta: out.text });
-    send('response.output_item.done', { output_index: 0, item: payload.output[0] });
-  }
-  send(payload.status === 'incomplete' ? 'response.incomplete' : 'response.completed', { response: payload });
-  res.end();
 }

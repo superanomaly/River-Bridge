@@ -3,6 +3,18 @@
 Semua perubahan penting proyek ini dicatat di sini. Format mengikuti Keep a Changelog;
 versi mengikuti SemVer.
 
+## [2.3.0] — 2026-12-31
+
+Streaming reasoning + konten bertahap untuk klien OpenAI-compatible (OpenCode, dsb.).
+
+### Baru
+- **Reasoning di-stream**: selama thread River Pilot bekerja, gateway mem-poll transkrip (`transcript_page`) tiap `gatewayStreamPollMs` (bawaan 250 ms, `0` = mati) dan mengirim `delta.reasoning_content` bertahap untuk item `reasoning`, diikuti `delta.content` bertahap untuk item `assistant`. Non-stream: `message.reasoning_content`; `/v1/responses`: item `reasoning` + event `response.reasoning_summary_text.delta` / `response.output_text.delta`.
+- Modul baru: `src/gateway/stream-poller.js` (poller transkrip → delta), `src/gateway/delta-stream.js` (tahan konten selama mungkin tool-call JSON; `holdAlways` untuk `tool_choice` wajib; batas aman `max_tokens`), `src/gateway/sse.js` (sesi SSE Chat/Completions/Responses dengan rekonsiliasi sisa delta di akhir).
+- `gatewayStreamPollMs` di config (0–5000 ms, bawaan 250).
+- `/v1/completions` stream ikut mengirim teks bertahap; error upstream di dalam stream sekarang disensor (pesan generik + ref) seperti respons non-stream.
+- `tests/streaming.test.js` (7 tes): delta emitter, poller transkrip, streaming bertahap reasoning+konten, `max_completion_tokens`/tools, `gatewayStreamPollMs=0`, Responses reasoning.
+- Terverifikasi dengan OpenCode nyata (`opencode run --thinking`): `Thinking:` muncul dari `reasoning_content`, stream ditutup `[DONE]` + usage.
+
 ## [2.2.0] — 2026-12-31
 
 Refactor arsitektur: modul per tanggung jawab, kode sumber tanpa komentar, lint + formatter.

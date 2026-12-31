@@ -41,6 +41,7 @@ export const CONFIG_SCHEMA = Object.freeze({
   gatewayAllowedHosts: { type: 'stringArray' },
   gatewayRateLimitPerMin: { type: 'number', min: 0, max: 1_000_000 },
   gatewayMaxConcurrent: { type: 'number', min: 0, max: 10_000 },
+  gatewayStreamPollMs: { type: 'number', min: 0, max: 5000 },
   usageLog: { type: 'boolean' },
 });
 
@@ -73,6 +74,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   gatewayAllowedHosts: [],
   gatewayRateLimitPerMin: 120,
   gatewayMaxConcurrent: 64,
+  gatewayStreamPollMs: 250,
   usageLog: true,
 });
 

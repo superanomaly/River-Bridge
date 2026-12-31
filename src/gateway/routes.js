@@ -1,7 +1,8 @@
 import { openaiError, sendJson, httpError, errorType, readBody, parseJsonSafe, beginSse, startHeartbeat, sseError } from './http.js';
 import { randomId } from './ids.js';
 import { recordUsage } from './usage-record.js';
-import { buildChatCompletion, buildTextCompletion, sseChat, sseTextCompletion, inputToMessages, responsePayload, sseResponses } from './payloads.js';
+import { buildChatCompletion, buildTextCompletion, inputToMessages, responsePayload } from './payloads.js';
+import { createChatStream, createTextStream, createResponsesStream } from './sse.js';
 
 const SERVICE_NAME = 'river-cli-api gateway';
 const HEALTH_ENDPOINTS = Object.freeze(['/v1/chat/completions', '/v1/responses', '/v1/completions', '/v1/models', '/v1/usage', '/v1/threads']);
@@ -11,6 +12,7 @@ const CORS_MAX_AGE = '600';
 const REF_BYTES = 6;
 const ID_BYTES = 12;
 const MS_PER_SECOND = 1000;
+const FALLBACK_MODEL = 'river-pilot';
 
 function withHeaderHints(req, body) {
   const thread = req.headers['x-rp-thread'];
@@ -89,20 +91,34 @@ export function createRequestHandler(app) {
     return sendJson(res, 200, { object: 'list', data: Array.isArray(list.json) ? list.json : [], map: threadMap.snapshot() }, corsHeaders);
   }
 
+  function initialModelOf(input) {
+    return input.modelInput || settings.defaultModel || FALLBACK_MODEL;
+  }
+
+  function deltaWriter(session) {
+    return (event) => {
+      if (session.aborted()) return;
+      if (event.type === 'reasoning') session.reasoning(event.text);
+      else session.content(event.text);
+    };
+  }
+
   async function streamOut(res, produce) {
     beginSse(res);
     const timer = startHeartbeat(res);
     try {
       await produce();
     } catch (error) {
-      sseError(res, error);
+      let safe = error;
+      if (error?.kind === 'upstream') {
+        const ref = randomId(REF_BYTES);
+        app.recordError(error, ref);
+        safe = { message: `River Pilot gagal memproses permintaan (ref ${ref})`, kind: error.kind, code: error.code ?? null, param: error.param ?? null };
+      }
+      sseError(res, safe);
     } finally {
       clearInterval(timer);
     }
-  }
-
-  function streamAborted(res) {
-    return res.writableEnded || res.destroyed;
   }
 
   async function handleChatCompletions(req, res) {
@@ -120,11 +136,13 @@ export function createRequestHandler(app) {
       return sendJson(res, 200, completion);
     }
     return streamOut(res, async () => {
-      const out = await app.completion.run(input);
-      if (streamAborted(res)) return;
-      const completion = buildChatCompletion(out, { id: `chatcmpl-rp-${randomId(ID_BYTES)}`, created: Math.floor(clock() / MS_PER_SECOND) });
-      record(out, { id: completion.id, stream: true, kind: 'chat.completions' });
-      sseChat(res, out, completion, { includeUsage: Boolean(body.stream_options?.include_usage) });
+      const id = `chatcmpl-rp-${randomId(ID_BYTES)}`;
+      const created = Math.floor(clock() / MS_PER_SECOND);
+      const session = createChatStream(res, { id, created, model: initialModelOf(input), includeUsage: Boolean(body.stream_options?.include_usage) });
+      const out = await app.completion.run({ ...input, onDelta: deltaWriter(session) });
+      if (session.aborted()) return;
+      record(out, { id, stream: true, kind: 'chat.completions' });
+      session.finish(out);
     });
   }
 
@@ -149,11 +167,13 @@ export function createRequestHandler(app) {
       return sendJson(res, 200, buildTextCompletion(out, { id, created: Math.floor(clock() / MS_PER_SECOND) }));
     }
     return streamOut(res, async () => {
-      const out = await app.completion.run(input);
-      if (streamAborted(res)) return;
       const id = `cmpl-rp-${randomId(ID_BYTES)}`;
+      const created = Math.floor(clock() / MS_PER_SECOND);
+      const session = createTextStream(res, { id, created, model: initialModelOf(input) });
+      const out = await app.completion.run({ ...input, onDelta: deltaWriter(session) });
+      if (session.aborted()) return;
       record(out, { id, stream: true, kind: 'completions' });
-      sseTextCompletion(res, out, { id, created: Math.floor(clock() / MS_PER_SECOND) });
+      session.finish(out);
     });
   }
 
@@ -177,12 +197,13 @@ export function createRequestHandler(app) {
       return sendJson(res, 200, payload);
     }
     return streamOut(res, async () => {
-      const out = await app.completion.run(input);
-      if (streamAborted(res)) return;
       const id = `resp_${randomId(ID_BYTES)}`;
-      const payload = responsePayload(out, id, Math.floor(clock() / MS_PER_SECOND));
+      const createdAt = Math.floor(clock() / MS_PER_SECOND);
+      const session = createResponsesStream(res, { id, createdAt, model: initialModelOf(input), buildPayload: responsePayload });
+      const out = await app.completion.run({ ...input, onDelta: deltaWriter(session) });
+      if (session.aborted()) return;
       record(out, { id, stream: true, kind: 'responses' });
-      sseResponses(res, out, payload);
+      session.finish(out);
     });
   }
 

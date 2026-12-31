@@ -8,6 +8,12 @@ const BOUNDARY_RATIO = 0.6;
 const SYSTEM_TRIM_MARKER = '\n[sistem dipotong]';
 const USER_TRIM_MARKER = '\n[dipotong]';
 
+export function safeLiveContentChars(maxTokens) {
+  const limit = Number(maxTokens);
+  if (!Number.isFinite(limit) || limit <= 0) return Number.POSITIVE_INFINITY;
+  return Math.floor(limit * CHARS_PER_TOKEN * BOUNDARY_RATIO);
+}
+
 export function estimateTokens(text) {
   const string = String(text ?? '');
   if (!string) return 0;

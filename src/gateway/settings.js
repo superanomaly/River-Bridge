@@ -2,6 +2,7 @@ const DEFAULT_THREAD_TITLE = 'OpenAI Gateway';
 const DEFAULT_TIMEOUT_SECS = 300;
 const DEFAULT_RATE_LIMIT_PER_MIN = 120;
 const DEFAULT_MAX_CONCURRENT = 64;
+const DEFAULT_STREAM_POLL_MS = 250;
 const THREAD_MODES = Object.freeze(['per-request', 'per-user', 'shared']);
 
 function stringList(value) {
@@ -17,6 +18,12 @@ function rateLimitOf(value) {
   const amount = Number(value);
   if (!Number.isFinite(amount)) return DEFAULT_RATE_LIMIT_PER_MIN;
   return Math.max(0, amount);
+}
+
+function pollIntervalOf(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0) return DEFAULT_STREAM_POLL_MS;
+  return Math.trunc(amount);
 }
 
 export function createSettings(config = {}, { apiKey = '', allowNoAuth = false, defaultTimeoutSecs = null } = {}) {
@@ -39,6 +46,7 @@ export function createSettings(config = {}, { apiKey = '', allowNoAuth = false, 
     timeoutSecs: positiveNumber(defaultTimeoutSecs ?? config.gatewayTimeoutSecs, DEFAULT_TIMEOUT_SECS),
     rateLimitPerMin: rateLimitOf(config.gatewayRateLimitPerMin),
     maxConcurrent: positiveNumber(config.gatewayMaxConcurrent, DEFAULT_MAX_CONCURRENT),
+    streamPollMs: pollIntervalOf(config.gatewayStreamPollMs),
     usageLog: config.usageLog !== false,
     noAuth: Boolean(allowNoAuth && !apiKey),
   };

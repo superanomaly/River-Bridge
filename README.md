@@ -209,7 +209,7 @@ Model    : river/deepseek-ai/DeepSeek-V4.1-Flash-1214   (atau apa pun dari GET /
 - **OpenCode** (`opencode.json`): `"provider": {"rp": {"npm": "@ai-sdk/openai-compatible", "options": {"baseURL": "http://127.0.0.1:8787/v1", "apiKey": "…"}, "models": {"river/deepseek-ai/DeepSeek-V4.1-Flash-1214": {"name": "DeepSeek V4.1 via River"}}}}` lalu pilih model `rp/river/deepseek-ai/…`.
 - **Cline / Roo / Continue / SDK `openai`**: isi *Base URL* `http://127.0.0.1:8787/v1`, *API Key* = `GATEWAY_API_KEY`, *Model* = id dari `/v1/models`.
 - **Klien Responses API (Codex CLI, dsb.)**: arahkan ke `http://127.0.0.1:8787/v1` — `POST /v1/responses` didukung (string `input`, `instructions`, `tools`, `reasoning.effort`, `max_output_tokens`, `stream`).
-- Streaming: `stream: true` memakai SSE resmi (`chat.completion.chunk`, `[DONE]`; `stream_options.include_usage` menambah chunk `usage`; tool call dikirim sebagai `delta.tool_calls`). **`/v1/completions` kini juga SSE** (`text: …`). Header SSE dikirim segera dengan heartbeat komentar tiap 15 detik; teks thread tetap datang sebagai satu delta setelah River Pilot selesai (pseudo-stream — lihat Keterbatasan).
+- Streaming: `stream: true` memakai SSE resmi (`chat.completion.chunk`, `[DONE]`; `stream_options.include_usage` menambah chunk `usage`; tool call dikirim sebagai `delta.tool_calls`). **`/v1/completions` kini juga SSE** (`text: …`). **Reasoning ikut di-stream**: gateway mem-poll transkrip thread River Pilot tiap `gatewayStreamPollMs` (bawaan 250 ms) selama thread bekerja, lalu mengirim `delta.reasoning_content` bertahap (blok "Pemikiran" di OpenCode), diikuti `delta.content` bertahap saat jawaban tumbuh; non-stream memuat `message.reasoning_content`. Semua SSE tetap mengirim header segera + heartbeat komentar tiap 15 detik. `/v1/responses` menambahkan item `reasoning` dan event `response.reasoning_summary_text.delta` / `response.output_text.delta`.
 - Validasi: `model` tak dikenal → `404 model_not_found`; `reasoning_effort` tak dikenal → `400` (`param: reasoning_effort`); `effort` yang tidak didukung model dipetakan ke level terdekat (mis. `medium` → `high` pada model `low|high|max`).
 
 > Gateway bukan penerjemah tool: **tool milik klien** (mis. tool OpenCode) dieksekusi klien setelah gateway mengembalikan `tool_calls`; **tool milik River Pilot** (shell, baca/tulis berkas, dsb.) tetap dijalankan thread oleh River Pilot sendiri.
@@ -228,7 +228,7 @@ Model    : river/deepseek-ai/DeepSeek-V4.1-Flash-1214   (atau apa pun dari GET /
 | `context_window` / `contextWindow` / `max_context_tokens` | anggaran konteks: riwayat dipangkas agar muat, dan nilai diteruskan ke `set_model` thread (mis. `200000` atau `1000000`; nilai yang ditolak model → `400` dengan pesan aslinya) |
 | `tools` / `functions` (Chat) dan `tools` (Responses) | definisi fungsi masuk prompt; model harus membalas **JSON penuh** `{"tool_calls":[…]}` (bukan JSON di tengah prosa, nama alat harus terdaftar, `arguments` valid); gateway mengembalikan `message.tool_calls` OpenAI + `finish_reason: "tool_calls"` |
 | `tool_choice` / `function_call` | `none` → tools tidak ditawarkan · `required`/`any` → wajib panggil satu alat: satu pengingat dikirim ke thread yang sama, bila tetap tidak memanggil → `422 tool_call_required` · `{name}` → wajib alat itu · `auto` → bebas |
-| `stream: true` | SSE `chat.completion.chunk` + `[DONE]` (Chat) dan SSE teks `text: …` (Completions); `stream_options.include_usage` → chunk `usage` terakhir; tool call → `delta.tool_calls`; heartbeat `: ping` tiap 15 dtk |
+| `stream: true` | SSE `chat.completion.chunk` + `[DONE]` (Chat) dan SSE teks `text: …` (Completions); `delta.reasoning_content` bertahap dari transkrip bila ada, lalu `delta.content`; `stream_options.include_usage` → chunk `usage` terakhir; tool call → `delta.tool_calls`; heartbeat `: ping` tiap 15 dtk |
 | `user` | kunci percakapan: satu thread per `user`, dipetakan di `.rp/gateway-threads.json` |
 | `conversation_id` / header `X-Conversation-Id` | kunci percakapan eksplisit (thread yang sama dipakai ulang) |
 | `X-RP-Thread` header / `thread_id` | kirim ke thread tertentu yang sudah ada |
@@ -255,7 +255,7 @@ Model    : river/deepseek-ai/DeepSeek-V4.1-Flash-1214   (atau apa pun dari GET /
 ### Keterbatasan yang diketahui
 
 - **Token = estimasi** (±4 karakter/token, `estimated: true`); `cached_tokens` selalu 0; tidak ada tokenizer resmi River Pilot. `max_tokens` memotong teks setelah thread selesai (biaya/model tidak dihentikan), ditandai `truncated: true`.
-- **Streaming = pseudo-stream**: SSE/heartbeat dikirim segera, tetapi teks datang sekaligus setelah River Pilot selesai — TTFB = durasi thread. Belum ada streaming token-per-token.
+- **Streaming bertahap (bukan token-per-token)**: gateway mem-poll transkrip River Pilot tiap `gatewayStreamPollMs` (bawaan 250 ms) selama thread bekerja, jadi `reasoning_content` dan `content` tiba bertahap per poll (biasanya tiap ~250 ms), bukan per token. Konten yang masih mungkin berupa JSON tool-call (diawali `{` atau blok ```json) ditahan sampai jelas bukan tool call, dan `tool_choice: required` menahan konten sampai `tool_calls` final (reasoning tetap di-stream). Dengan `max_tokens`, stream konten langsung berhenti di batas aman (60% anggaran) lalu sisanya dikirim setelah pemotongan final. `gatewayStreamPollMs: 0` mematikan poll (semua dikirim di akhir).
 - **Prompt berbentuk teks**: `system`/`developer` digabung, riwayat dirender, tools sebagai instruksi; prompt injection tidak bisa dicegah gateway. Setiap permintaan `per-request` membuat thread River Pilot nyata (tidak ada pembersihan otomatis). `needs_you` menggantung sampai diputuskan manual.
 - **Error upstream** dipetakan ke `502 upstream_error` dengan pesan generik + `x_river_pilot.ref` (stderr River Pilot hanya ke log internal, dicari lewat `ref` yang sama).
 
@@ -313,7 +313,7 @@ Bisa dipindah hanya bila Anda minta: `RP_CONFIG=<path>` atau `RP_STATE_DIR=<fold
 | `gatewayAllowOverrides` | `false` | izinkan klien mengatur `rp.branch`/`rp.worktree`/`rp.flags` |
 | `gatewayAllowExternalThreads` | `false` | izinkan `thread_id` menunjuk thread di luar peta gateway |
 | `gatewayRateLimitPerMin` | `120` | batas permintaan per menit per kunci/IP (`0` = tanpa batas) |
-| `gatewayMaxConcurrent` | `64` | batas permintaan gateway bersamaan |
+| `gatewayMaxConcurrent` / `gatewayStreamPollMs` | `64` / `250` | batas permintaan gateway bersamaan; interval poll transkrip (ms) untuk streaming reasoning/konten (`0` = tanpa poll langsung, reasoning + teks dikirim sekaligus di akhir) |
 | `usageLog` | `true` | catat token tiap permintaan ke `.rp/usage.jsonl` (dirotasi ke `.1` saat melewati 10 MiB) |
 
 Semua kunci bisa ditimpa lewat env: `RP_CONFIG_<KUNCI_UPPER_SNAKE>` (mis. `RP_CONFIG_GATEWAY_MODEL`), `RP_EXE`, `RP_CONFIG`, `RP_STATE_DIR`, `RP_TARGET`, `GATEWAY_API_KEY`.
@@ -360,8 +360,11 @@ src/gateway/settings.js    snapshot konfigurasi gateway
 src/gateway/routing.js     model & effort, daftar model
 src/gateway/threads.js     buat thread, setelan thread, izin thread/cwd/override
 src/gateway/conversation.js percakapan, antrean per thread, timeout/busy
-src/gateway/completion.js  validasi body, tools wajib, pemotongan, usage
-src/gateway/payloads.js    format respons Chat/Completions/Responses + SSE
+src/gateway/stream-poller.js poll transkrip River Pilot selama thread bekerja → delta reasoning/konten
+src/gateway/delta-stream.js pilihan tahan/lepas konten (agar JSON tool-call tidak bocor sebagai konten)
+src/gateway/completion.js   validasi body, tools wajib, pemotongan, usage
+src/gateway/payloads.js     format respons Chat/Completions/Responses (non-stream)
+src/gateway/sse.js          sesi SSE Chat/Completions/Responses + rekonsiliasi delta akhir
 src/gateway/usage-record.js pencatatan usage per permintaan
 src/gateway/routes.js      middleware keamanan + router HTTP
 src/gateway/server.js      composition root (merakit modul gateway)
@@ -370,13 +373,13 @@ scripts/lint.mjs       lint: sintaks, tanpa komentar, gaya, batas modul, impor m
 scripts/format.mjs     formatter: LF, tanpa spasi akhir, satu baris kosong maksimal
 scripts/lib/js-comments.mjs  pemindai komentar string/template/regex
 Arah dependensi: CLI → gateway → domain (gateway tidak mengimpor CLI/harness; harness disuntik)
-tests/                 node:test — rp + gateway + hardening + cli
+tests/                 node:test — rp + gateway + hardening + cli + streaming
 docs/                  audit-2026-12-31.md — hasil audit & rencana remediasi lengkap
 .rp/                   config.json, gateway-threads.json, usage.jsonl (state lokal, di-.gitignore)
 ```
 
 ```bash
-npm test          # node --test tests/rp.test.js tests/gateway.test.js tests/hardening.test.js tests/cli.test.js
+npm test          # node --test tests/rp.test.js tests/gateway.test.js tests/hardening.test.js tests/cli.test.js tests/streaming.test.js
 npm run lint      # sintaks + tanpa komentar + gaya + batas modul + bebas impor melingkar
 npm run format    # rapikan gaya (npm run format:check untuk memeriksa saja)
 npm run doctor    # cek exe, config, daemon, Chief of Staff, model
