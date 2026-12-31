@@ -160,8 +160,7 @@ function readConfigData(file, warnings) {
   }
 }
 
-export function loadConfig(env = process.env, platform = process.platform, overridePath = null) {
-  void platform;
+export function loadConfig(env = process.env, _platform = process.platform, overridePath = null) {
   const file = overridePath ? path.resolve(overridePath) : configPath(env);
   const warnings = [];
   const { exists, data } = readConfigData(file, warnings);

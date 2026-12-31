@@ -50,11 +50,3 @@ export function colorEnabled(opts, config, { env = process.env, isTTY = false } 
   return Boolean(isTTY);
 }
 
-export function writeLine(stream, text) {
-  if (!text) return;
-  stream.write(text.endsWith('\n') ? text : `${text}\n`);
-}
-
-export function writeRaw(stream, text) {
-  if (text) stream.write(text);
-}

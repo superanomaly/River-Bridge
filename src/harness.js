@@ -96,11 +96,11 @@ export class Harness {
   readThread({ id, view = 'records', before, messages } = {}) {
     const threadId = id === undefined || id === null ? '' : String(id);
     if (view === 'transcript') {
-      if (!threadId) throw new Error('readThread: view=transcript membutuhkan id');
+      if (!threadId) return Promise.reject(new Error('readThread: view=transcript membutuhkan id'));
       return this.transcript(threadId, { before });
     }
     if (view === 'state') return this.state();
-    if (!threadId) throw new Error('readThread: id wajib diisi');
+    if (!threadId) return Promise.reject(new Error('readThread: id wajib diisi'));
     return this.threadShow(threadId, { messages });
   }
 

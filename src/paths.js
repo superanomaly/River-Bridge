@@ -17,8 +17,7 @@ export function statePath(name, env = process.env) {
   return path.join(stateDir(env), name);
 }
 
-export function configPath(env = process.env, platform = process.platform) {
-  void platform;
+export function configPath(env = process.env, _platform = process.platform) {
   if (env.RP_CONFIG) return path.resolve(env.RP_CONFIG);
   return statePath('config.json', env);
 }
