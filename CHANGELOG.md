@@ -41,6 +41,7 @@ Hardening keamanan, perbaikan kontrak API, keandalan state, dan kualitas — has
 - `parseToolCalls` hanya menerima JSON penuh dengan nama alat terdaftar & argumen valid; `tool_choice: "required"` memaksa satu percobaan ulang lalu `422 tool_call_required`.
 - `rp new`/`rp send` menerima `--stdin` dan `@file`.
 - Flag global CLI berhenti di `--`; `--json`/`--target` disisipkan sebelum `--` (tidak menembus perintah anak).
+- `rp exec` di Windows menggabungkan beberapa argumen menjadi satu baris perintah PowerShell yang aman (sebelumnya parse error dari River Pilot); `rp exec --stdin`/`rp call -` dibatasi 1 MiB dengan pesan jelas.
 - `approveRequest` menolak menebak bila ada >1 permintaan tertunda (butuh `--request`).
 
 ### Kualitas & dokumentasi (Fase 4)
