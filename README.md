@@ -1,4 +1,4 @@
-# RiverCLIAPI — `rp`
+# River-Bridge — `rp`
 
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A518.17-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -20,12 +20,12 @@ Tanpa dependensi npm — cukup Node.js ≥ 18.17.
 ## 1. Pemasangan
 
 ```bash
-git clone https://github.com/superanomaly/River-Bridge.git RiverCLIAPI
-cd RiverCLIAPI
+git clone https://github.com/superanomaly/River-Bridge.git River-Bridge
+cd River-Bridge
 node scripts/install.mjs                          # menambah bin/ ke PATH pengguna
 ```
 
-- **Windows** — menambahkan folder `bin` di dalam hasil clone (mis. `C:\path\ke\RiverCLIAPI\bin`) ke PATH *User* (lewat `[Environment]::SetEnvironmentVariable`), lalu `rp.cmd` bisa dipanggil dari terminal mana pun. Tutup dan buka lagi terminal.
+- **Windows** — menambahkan folder `bin` di dalam hasil clone (mis. `C:\path\ke\River-Bridge\bin`) ke PATH *User* (lewat `[Environment]::SetEnvironmentVariable`), lalu `rp.cmd` bisa dipanggil dari terminal mana pun. Tutup dan buka lagi terminal.
 - **Linux / macOS** — membuat symlink `~/.local/bin/rp` dan memberi `chmod +x`. Pastikan `~/.local/bin` ada di `PATH`.
 
 Tanpa memasang apa pun (dari folder clone):
