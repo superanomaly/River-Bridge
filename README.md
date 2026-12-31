@@ -34,6 +34,12 @@ Tanpa memasang apa pun (dari folder clone):
 node bin/rp.js doctor
 ```
 
+Setelah terpasang (folder `bin` sudah ada di `PATH`), cukup panggil dari folder proyek mana pun:
+
+```bash
+rp doctor
+```
+
 `rp` menemukan `river-pilot` secara otomatis: `RP_EXE` / `RIVER_PILOT_EXE` → config `exe` → `PATH` → lokasi pemasangan bawaan (Windows `%LOCALAPPDATA%\River Pilot`, Linux `~/.local/bin`, `/usr/local/bin`, `/opt/river-pilot`, …).
 
 ---
@@ -64,7 +70,7 @@ Contoh:
 rp doctor
 rp threads --status running
 rp show e3863cc5 -m 3
-rp new "Perbaiki bug X" --title "Bug X" --cwd C:\.data\PROJECT\Sismart --model river/deepseek-ai/DeepSeek-V4.1-Flash-1214 --effort high --worktree --wait
+rp new "Perbaiki bug X" --title "Bug X" --cwd <folder-proyek> --model river/deepseek-ai/DeepSeek-V4.1-Flash-1214 --effort high --worktree --wait
 rp effort e3863cc5 high
 rp model e3863cc5 --model river/moonshotai/Kimi-K3.1-Pro --effort max
 rp approve-request e3863cc5 --request req_abc          # izinkan tool call
