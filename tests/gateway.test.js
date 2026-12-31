@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createGatewayServer, mapEffort, buildPrompt, contentText } from '../src/gateway.js';
+import { createGatewayServer, mapEffort, effortFromThinking, resolveEffort, buildPrompt, contentText } from '../src/gateway.js';
 
 function tempMapFile(name) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-gw-'));
@@ -43,6 +43,14 @@ function stubHarness({ threads = [], reply = 'Halo dari River Pilot', waitOutcom
     async wait(thread, request, opts) {
       calls.push(['wait', thread, request, opts]);
       if (waitOutcome === 'timeout') return { ok: false, code: 3, json: null, stderr: '' };
+      if (waitOutcome === 'needs') {
+        return {
+          ok: false,
+          code: 2,
+          json: { state: 'waiting', outcome: 'needs_you', reply: '', question: { id: 'q1', question: 'Pakai opsi A?' }, approval: null },
+          stderr: '',
+        };
+      }
       return { ok: true, code: 0, json: { state: 'completed', outcome: 'replied', reply, threadId: thread, requestId: request } };
     },
   };
@@ -264,6 +272,57 @@ test('thinking:false menurunkan effort ke low', async () => {
     await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], thinking: false });
     const createCall = h.calls.find((c) => c[0] === 'create');
     assert.equal(createCall[2].effort, 'low');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('effortFromThinking & resolveEffort: thinking/reasoning → low|high|max', () => {
+  assert.equal(effortFromThinking(false), 'low');
+  assert.equal(effortFromThinking(true), 'high');
+  assert.equal(effortFromThinking({ type: 'disabled' }), 'low');
+  assert.equal(effortFromThinking({ type: 'enabled' }), 'high');
+  assert.equal(effortFromThinking({ type: 'enabled', budget_tokens: 1024 }), 'low');
+  assert.equal(effortFromThinking({ budget_tokens: 4096 }), 'high');
+  assert.equal(effortFromThinking({ budget_tokens: 20000 }), 'max');
+  assert.equal(effortFromThinking({ enabled: false }), 'low');
+  assert.equal(effortFromThinking({ effort: 'max' }), 'max');
+  assert.equal(effortFromThinking(undefined), undefined);
+  // eksplisit menang atas thinking
+  assert.equal(resolveEffort({ reasoning_effort: 'high', thinking: false }), 'high');
+  assert.equal(resolveEffort({ reasoning: { effort: 'low' } }), 'low');
+  assert.equal(resolveEffort({ reasoning: { enabled: false } }), 'low');
+  assert.equal(resolveEffort({ thinking: true }), 'high');
+  assert.equal(resolveEffort({ reasoning_effort: 'none' }), 'low');
+  assert.equal(resolveEffort({}, { effort: 'max' }), 'max');
+  assert.equal(resolveEffort({}), undefined);
+});
+
+test('thinking:true menaikkan effort ke high lewat gateway', async () => {
+  const h = stubHarness();
+  const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('thinking-on') });
+  try {
+    const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], thinking: true });
+    assert.equal(res.status, 200);
+    const createCall = h.calls.find((c) => c[0] === 'create');
+    assert.equal(createCall[2].effort, 'high');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('thread minta izin (exit 2) → outcome needs_you dengan question, bukan 502', async () => {
+  const h = stubHarness({ waitOutcome: 'needs' });
+  const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('needs') });
+  try {
+    const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }] });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.x_river_pilot.outcome, 'needs_you');
+    assert.equal(body.x_river_pilot.question.id, 'q1');
+    assert.match(body.choices[0].message.content, /menunggu jawaban/);
+    assert.match(body.choices[0].message.content, /Pakai opsi A\?/);
+    assert.equal(body.choices[0].finish_reason, 'stop');
   } finally {
     await new Promise((r) => server.close(r));
   }

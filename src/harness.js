@@ -433,13 +433,30 @@ export class Harness {
   }
 }
 
-/** Tabel padanan tool harness → perintah rp / metode API (dipakai `rp api`). */
+/**
+ * Tabel padanan tool harness → perintah rp / metode API (dipakai `rp api`).
+ * Setiap metode publik `Harness` ada di tabel ini (dijaga oleh tests/rp.test.js).
+ */
 export const HARNESS_MAP = Object.freeze([
+  // --- inti / low level ---
+  ['raw CLI', 'rp raw <args...>', 'harness.raw(args)'],
+  ['cli (mentah)', 'rp raw <args...>', 'harness.cli(args, options)'],
+  ['daemon', 'rp daemon <status|start|stop|run|...>', 'harness.daemon(args)'],
+  ['act', 'rp act <nama> k=v k:=json ...', 'harness.act(name, fields)'],
+  ['workflow', 'rp workflow <op> [--thread T] k=v ...', 'harness.workflow(op, fields, { thread })'],
+  ['backend', 'rp backend <method> k=v ...', 'harness.backend(method, fields)'],
+  ['call (raw session)', 'rp call <json | ->', 'harness.call(request)'],
+  // --- state & baca ---
   ['state', 'rp raw backend state', 'harness.state()'],
   ['read_thread { view: "records" }', 'rp show <id> [-m N]', 'harness.readThread({ id, view: "records" })'],
   ['read_thread { view: "state" }', 'rp raw backend state', 'harness.readThread({ id, view: "state" })'],
   ['read_thread { view: "transcript" }', 'rp transcript <id> [--before N]', 'harness.readThread({ id, view: "transcript", before })'],
   ['(thread list)', 'rp threads [filter]', 'harness.threadList(filter)'],
+  ['(thread show)', 'rp show <id> [-m N]', 'harness.threadShow(id, { messages })'],
+  ['(transcript)', 'rp transcript <id> [--before N] [--limit N]', 'harness.transcript(threadId, { before })'],
+  // --- percakapan ---
+  ['chief (latest)', 'rp last [-n N]', 'harness.chiefLatest()'],
+  ['chief "halo" (wait)', 'rp say "halo"', 'harness.chiefSay("halo", { wait: true })'],
   ['thread new', 'rp new <pesan> [--model --effort --cwd ...]', 'harness.create(message, opts)'],
   ['thread send', 'rp send <thread> <pesan> [--steer --wait --key]', 'harness.send(thread, message, opts)'],
   ['thread wait', 'rp wait <thread> <request>', 'harness.wait(thread, request, opts)'],
@@ -447,32 +464,61 @@ export const HARNESS_MAP = Object.freeze([
   ['thread move', 'rp move <thread> [active|backlog|retired] [--warp W]', 'harness.move(thread, placement, opts)'],
   ['thread rename', 'rp rename <thread> <judul>', 'harness.rename(thread, title)'],
   ['thread flag', 'rp flag <thread> <flag> [--off]', 'harness.flag(thread, flag, opts)'],
-  ['chief (latest)', 'rp last [-n N]', 'harness.chiefLatest()'],
-  ['chief "halo" (wait)', 'rp say "halo"', 'harness.chiefSay("halo", { wait: true })'],
-  ['needs', 'rp needs', 'harness.needs()'],
-  ['answer_question', 'rp answer <thread> --question <id> --text ...', 'harness.answer(thread, opts)'],
-  ['needs (approval)', 'rp approve <thread> [--approval id] [--deny]', 'harness.approvePending(thread, opts)'],
-  ['warp list', 'rp warps', 'harness.warps()'],
-  ['warp create', 'rp warp create <nama>', 'harness.createWarp(name)'],
-  ['warp assign', 'rp warp assign <thread> <warp>', 'harness.assignWarp(thread, warp)'],
-  ['board list', 'rp board [--events N]', 'harness.board()'],
+  // --- model & reasoning ---
   ['models', 'rp models', 'harness.models()'],
   ['model_route', 'rp model-route', 'harness.modelRoute()'],
-  ['set model/effort', 'rp model <thread> [--model M] [--effort E|effort <thread> <level>]', 'harness.setModel(thread, { model, effort })'],
+  ['set model/effort', 'rp model <thread> [--model M] [--effort E] | rp effort <thread> <level>', 'harness.setModel(thread, { model, effort })'],
+  // --- tool call ---
   ['approve tool (act)', 'rp approve-request <thread> [--request id] [--deny]', 'harness.approveRequest(thread, { request, allow })'],
   ['cancel_tool', 'rp cancel-tool <thread> --call <id>', 'harness.cancelTool(thread, call)'],
   ['kill thread', 'rp kill <thread> [--with-tools]', 'harness.killThread(thread, { withTools })'],
-  ['hosts', 'rp hosts', 'harness.hosts()'],
-  ['targets', 'rp targets', 'harness.targets()'],
-  ['daemon status', 'rp daemon status  (ringkasan: rp status / rp runtime)', 'harness.daemonStatus()'],
+  // --- antrean & kerja ---
+  ['resume', 'rp act resume id=<thread> request=<request>', 'harness.resume(thread, request)'],
+  ['send_queued', 'rp act send_queued id=<thread> request=<request>', 'harness.sendQueued(thread, request)'],
+  ['edit_queued', 'rp act edit_queued id=<thread> request=<request> prompt=<teks>', 'harness.editQueued(thread, request, prompt)'],
+  ['delete_queued', 'rp act delete_queued id=<thread> request=<request>', 'harness.deleteQueued(thread, request)'],
+  // --- kepemilikan thread (act) ---
+  ['set_title', 'rp act set_title id=<thread> title=<judul>', 'harness.setTitle(thread, title)'],
+  ['set_instructions', 'rp act set_instructions id=<thread> instructions=<teks>', 'harness.setInstructions(thread, instructions)'],
+  ['set_placement', 'rp act set_placement id=<thread> placement=<active|backlog|retired>', 'harness.setPlacement(thread, placement)'],
+  ['set_hold', 'rp act set_hold id=<thread> hold=<teks>', 'harness.setHold(thread, hold)'],
+  ['set_unread', 'rp act set_unread id=<thread> unread:=true', 'harness.setUnread(thread, unread)'],
+  ['set_persistent', 'rp act set_persistent id=<thread> persistent:=\'{"tickSecs":3600}\'', 'harness.setPersistent(thread, { tickSecs })'],
+  ['set_delegate', 'rp act set_delegate id=<thread> delegate:=true', 'harness.setDelegate(thread, delegate)'],
+  ['set_reports_to', 'rp act set_reports_to id=<thread> thread=<induk>', 'harness.setReportsTo(thread, parent)'],
+  ['make_independent', 'rp act make_independent id=<thread>', 'harness.makeIndependent(thread)'],
+  ['finish_delegation', 'rp act finish_delegation id=<thread>', 'harness.finishDelegation(thread)'],
+  ['assign_warp', 'rp act assign_warp id=<thread> warp=<warp>', 'harness.assignWarp(thread, warp)'],
+  ['fork_thread', 'rp act fork_thread id=<thread>', 'harness.forkThread(thread)'],
+  ['close_thread', 'rp act close_thread id=<thread>', 'harness.closeThread(thread)'],
+  ['delete_thread', 'rp act delete_thread id=<thread>', 'harness.deleteThread(thread)'],
+  ['move_thread', 'rp act move_thread id=<thread> position:=N', 'harness.moveThread(thread, position)'],
+  ['stop_all', 'rp act stop_all include_acting:=false', 'harness.stopAll({ includeActing })'],
+  ['resume_all', 'rp act resume_all', 'harness.resumeAll()'],
+  // --- warp ---
+  ['warp list', 'rp warps', 'harness.warps()'],
+  ['warp create', 'rp act create_warp name=<nama>', 'harness.createWarp(name)'],
+  ['warp rename', 'rp act update_warp warp=<warp> name=<nama>', 'harness.renameWarp(warp, name)'],
+  ['warp delete', 'rp act delete_warp warp=<warp>', 'harness.deleteWarp(warp)'],
+  // --- Needs you ---
+  ['needs', 'rp needs', 'harness.needs()'],
+  ['answer_question', 'rp answer <thread> --question <id> --text ...', 'harness.answer(thread, opts)'],
+  ['needs (approval)', 'rp approve <thread> [--approval id] [--deny]', 'harness.approvePending(thread, opts)'],
+  // --- papan & info ---
+  ['board list', 'rp board [--events N]', 'harness.board()'],
   ['search', 'rp search "<kata>"', 'harness.search(query)'],
   ['context', 'rp context <thread>', 'harness.context(thread)'],
   ['history', 'rp history <thread>', 'harness.history(thread)'],
   ['waiting', 'rp waiting <thread>', 'harness.waiting(thread)'],
-  ['exec', 'rp exec [--host H] [--stdin] -- <perintah>', 'harness.exec({ host, stdin, command })'],
-  ['act', 'rp act <nama> k=v k:=json ...', 'harness.act(name, fields)'],
-  ['workflow', 'rp workflow <op> [--thread T] k=v ...', 'harness.workflow(op, fields, { thread })'],
-  ['backend', 'rp backend <method> k=v ...', 'harness.backend(method, fields)'],
-  ['call (raw session)', 'rp call <json | ->', 'harness.call(request)'],
-  ['raw CLI', 'rp raw <args...>', 'harness.raw(args)'],
+  ['search_threads', 'rp backend search_threads query=<kata>', 'harness.searchThreads(query, { limit })'],
+  ['daily', 'rp backend daily', 'harness.daily()'],
+  // --- host & runtime ---
+  ['hosts', 'rp hosts', 'harness.hosts()'],
+  ['targets', 'rp targets', 'harness.targets()'],
+  ['target add', 'rp target add <nama> [--ssh DEST] [--socket PATH]', 'harness.addTarget(name, { ssh, socket })'],
+  ['target remove', 'rp target remove <nama>', 'harness.removeTarget(name)'],
+  ['daemon status', 'rp daemon status  (ringkasan: rp status / rp runtime)', 'harness.daemonStatus()'],
+  ['exec', 'rp exec [--host H] [--stdin] [--timeout N] -- <perintah>', 'harness.exec({ host, stdin, command })'],
+  ['skill', 'rp skill [--memory]', 'harness.skill({ memory })'],
+  ['setup', 'rp setup <host>', 'harness.setup(destination)'],
 ]);

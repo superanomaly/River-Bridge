@@ -187,13 +187,14 @@ Rute: `POST /v1/chat/completions` · `POST /v1/completions` · `GET /v1/models` 
 |---|---|
 | `messages` | pesan `system` digabung di depan pesan `user` terakhir, lalu dikirim ke thread River Pilot (`thread new` / `thread send`) dan ditunggu (`thread wait`) |
 | `model` | model thread; `"rp"`/`"river-pilot"`/kosong → `gatewayModel` atau `defaultModel` |
-| `reasoning_effort` / `reasoning.effort` | → `--effort`: `minimal`→`low`, `low`→`low`, `medium`→`high`, `high`→`high`, `xhigh`/`max`→`max` |
-| `thinking: false` | → effort `low` (thinking minimal) |
+| `reasoning_effort` / `reasoning.effort` / `reasoning` (string) | → `--effort`: `none`/`off`/`disabled`/`minimal`/`low`→`low`, `medium`/`high`/`on`/`enabled`→`high`, `xhigh`/`max`→`max` |
+| `thinking` | `false` → effort `low` · `true` → `high` · `{type:"disabled"}` → `low` · `{type:"enabled", budget_tokens:N}` → `N<2048 low`, `<8192 high`, selain itu `max` · `{enabled:false}` → `low` |
+| `reasoning: { enabled: false }` | → effort `low` (tanpa `reasoning_effort`, `reasoning.enabled`/`budget_tokens` juga dipetakan seperti `thinking`) |
 | `stream: true` | SSE `chat.completion.chunk` + `[DONE]` (satu chunk konten; River Pilot menunggu balasan utuh) |
 | `user` | tiap pengguna punya thread sendiri, dipetakan di `~/.config/rp/gateway-threads.json` |
 | `X-RP-Thread` header / `thread_id` | kirim ke thread tertentu yang sudah ada |
-| `rp: { cwd, worktree, branch, flags, effort, model, thread, timeout }` | opsi tambahan harness untuk thread baru |
-| `tools` | dijalankan oleh harness thread itu sendiri (code mode / tool River Pilot); `rp.flags` bisa dipakai untuk flag ekstensi |
+| `rp: { cwd, worktree, branch, flags, effort, model, thread, timeout }` | opsi tambahan harness untuk thread baru (`flags` = flag ekstensi thread) |
+| `tools` | dijalankan oleh harness thread itu sendiri (tool River Pilot); panggilan tool dari klien tidak dieksekusi gateway |
 
 Perilaku thread:
 
@@ -201,6 +202,7 @@ Perilaku thread:
 - Permintaan untuk thread yang sama diserialkan (antre) agar tidak bertabrakan.
 - `usage` adalah **perkiraan** (± 4 karakter per token) — River Pilot tidak melaporkan token.
 - Bila thread melewati timeout, gateway menjawab `finish_reason: "length"` dengan `x_river_pilot.outcome: "timeout"` dan thread tetap jalan; panggil lagi dengan `X-RP-Thread` yang sama untuk mengambil hasilnya nanti.
+- Bila thread berhenti untuk minta **izin tool call** atau **jawaban** (Needs you, kode keluar 2), gateway tidak error: jawaban berisi `x_river_pilot.outcome: "needs_you"` plus `question`/`approval`, dan `content` menjelaskan yang ditanyakan. Selesaikan dengan `rp approve <thread> --approval <id>` atau `rp answer <thread> …`, lalu kirim ulang dengan thread yang sama.
 
 Contoh SDK OpenAI (opsional, butuh paket `openai`):
 
@@ -238,6 +240,8 @@ Berkas: `~/.config/rp/config.json` (Linux/macOS) atau `%APPDATA%\rp\config.json`
 
 Semua kunci bisa ditimpa lewat env: `RP_CONFIG_<KUNCI_UPPER_SNAKE>` (mis. `RP_CONFIG_GATEWAY_MODEL`), `RP_EXE`, `RP_CONFIG`, `RP_TARGET`, `GATEWAY_API_KEY`.
 
+Tampilan: di konsol Windows lama (tanpa UTF-8) glyph otomatis diganti ASCII (`* o ~ x`, `-`, `...`); di Windows Terminal/VS Code/Linux/macOS tetap Unicode. Paksa dengan `RP_ASCII=1` atau `RP_ASCII=0`.
+
 ---
 
 ## 6. Struktur & pengujian
@@ -252,10 +256,10 @@ src/views.js     tampilan tabel/warna
 src/format.js    pemformatan murni (waktu, durasi, fields act)
 src/proc.js      eksekusi proses anak (timeout, stdin, lintas OS)
 scripts/install.mjs  pemasang PATH (Windows / Linux / macOS)
-tests/           node:test — rp.test.js (23) + gateway.test.js (13)
+tests/           node:test — rp.test.js (27) + gateway.test.js (16)
 ```
 
 ```bash
-npm test        # node --test tests/rp.test.js tests/gateway.test.js → 36 lulus
+npm test        # node --test tests/rp.test.js tests/gateway.test.js → 43 lulus
 npm run doctor  # cek exe, config, daemon, Chief of Staff, model
 ```

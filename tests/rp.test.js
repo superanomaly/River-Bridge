@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { RiverPilot, EXIT } from '../src/client.js';
-import { Harness } from '../src/harness.js';
+import { Harness, HARNESS_MAP } from '../src/harness.js';
 import { loadConfig, DEFAULT_CONFIG, findExe } from '../src/config.js';
 import * as fmt from '../src/format.js';
 
@@ -217,4 +217,35 @@ test('format: waktu, durasi, clip, fieldArgs', () => {
   assert.equal(fmt.clip('abcdef', 4), 'abc…');
   assert.deepEqual(fmt.fieldArgs({ a: 'x', b: 2, c: true, d: { k: 1 } }), ['a=x', 'b:=2', 'c:=true', 'd:={"k":1}']);
   assert.equal(fmt.stripAnsi('\x1b[31mhi\x1b[0m'), 'hi');
+});
+
+test('HARNESS_MAP mencakup setiap metode publik Harness', () => {
+  const methods = Object.getOwnPropertyNames(Harness.prototype).filter((n) => n !== 'constructor' && !n.startsWith('_'));
+  for (const name of methods) {
+    const found = HARNESS_MAP.some((row) => new RegExp(`harness\\.${name}\\b`).test(row[2]));
+    assert.ok(found, `metode harness.${name} belum ada di HARNESS_MAP`);
+  }
+});
+
+test('HARNESS_MAP hanya merujuk perintah rp yang benar-benar ada', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../bin/rp.js', import.meta.url), 'utf8');
+  const commands = new Set();
+  for (const row of HARNESS_MAP) {
+    const m = /^rp ([a-z][a-z-]*)/.exec(row[1]);
+    if (m) commands.add(m[1]);
+  }
+  for (const cmd of commands) {
+    assert.ok(src.includes(`case '${cmd}':`), `perintah rp ${cmd} tidak ada di bin/rp.js`);
+  }
+});
+
+test('format: toAscii dan preferAscii untuk konsol Windows lama', () => {
+  assert.equal(fmt.toAscii('\u25CF jalan \u00B7 \u2014 selesai\u2026'), '* jalan - - selesai...');
+  assert.equal(fmt.toAscii('aman'), 'aman');
+  assert.equal(fmt.preferAscii({}, 'linux'), false);
+  assert.equal(fmt.preferAscii({}, 'win32'), true);
+  assert.equal(fmt.preferAscii({ WT_SESSION: '1' }, 'win32'), false);
+  assert.equal(fmt.preferAscii({ RP_ASCII: '1', WT_SESSION: '1' }, 'win32'), true);
+  assert.equal(fmt.preferAscii({ RP_ASCII: '0' }, 'win32'), false);
 });

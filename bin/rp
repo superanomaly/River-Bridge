@@ -1,3 +1,12 @@
 #!/bin/sh
-# rp — pembungkus POSIX agar folder bin ini bisa langsung masuk PATH.
-exec node "$(dirname "$0")/rp.js" "$@"
+# rp — pembungkus POSIX agar folder bin ini bisa langsung masuk PATH (ikut symlink).
+self="$0"
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+dir=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd)
+exec node "$dir/rp.js" "$@"

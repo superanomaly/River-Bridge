@@ -11,7 +11,7 @@ import { RiverPilot, EXIT } from '../src/client.js';
 import { Harness, HARNESS_MAP } from '../src/harness.js';
 import { DEFAULT_CONFIG, configPath, loadConfig, saveDefaultConfig, setConfigValue, readRiverConfigSummary, riverConfigPath } from '../src/config.js';
 import { UsageError } from '../src/errors.js';
-import { createInk, clip, fmtRelative, fmtTime, pick, asText } from '../src/format.js';
+import { createInk, clip, fmtRelative, fmtTime, pick, asText, toAscii, preferAscii } from '../src/format.js';
 import * as views from '../src/views.js';
 import { createGatewayServer } from '../src/gateway.js';
 
@@ -210,9 +210,11 @@ function colorEnabled(opts, config) {
 // ------------------------------------------------------------------- output -- //
 
 let exitCode = 0;
+let asciiOut = false;
 
 function out(text = '') {
-  process.stdout.write(`${text}\n`);
+  const line = String(text);
+  process.stdout.write(`${asciiOut ? toAscii(line) : line}\n`);
 }
 
 function err(text = '') {
@@ -244,6 +246,8 @@ async function main() {
   const { opts, rest } = makeOptions(process.argv.slice(2));
   const command = rest[0];
   const args = rest.slice(1);
+  // Di konsol Windows lama (tanpa UTF-8) glyph Unicode diganti padanan ASCII.
+  asciiOut = !opts.json && rest[0] !== 'raw' && preferAscii();
 
   if (!command || command === 'help' || command === '--help' || command === '-h') {
     out(HELP);

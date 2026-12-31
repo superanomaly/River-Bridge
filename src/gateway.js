@@ -10,11 +10,17 @@ import crypto from 'node:crypto';
 import { configPath } from './config.js';
 import { EXIT } from './errors.js';
 
+// Level effort River Pilot adalah kontrol reasoning/thinking-nya: low | high | max.
 const EFFORT_MAP = Object.freeze({
+  none: 'low',
+  off: 'low',
+  disabled: 'low',
   minimal: 'low',
   low: 'low',
   medium: 'high',
   high: 'high',
+  on: 'high',
+  enabled: 'high',
   xhigh: 'max',
   max: 'max',
 });
@@ -23,6 +29,55 @@ export function mapEffort(value) {
   if (value === undefined || value === null || value === '') return undefined;
   const key = String(value).toLowerCase();
   return EFFORT_MAP[key] ?? key;
+}
+
+function budgetToEffort(tokens) {
+  const n = Number(tokens);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  if (n < 2048) return 'low';
+  if (n < 8192) return 'high';
+  return 'max';
+}
+
+/**
+ * `thinking` / `reasoning` dari klien → effort River Pilot.
+ *   false | {type:"disabled"} | {enabled:false} → low
+ *   true  | {type:"enabled"}  | {enabled:true}  → high (atau dari budget_tokens/max_tokens)
+ */
+export function effortFromThinking(value) {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (value === false) return 'low';
+  if (value === true) return 'high';
+  if (typeof value === 'number') return budgetToEffort(value);
+  if (typeof value === 'string') return mapEffort(value);
+  if (typeof value !== 'object') return undefined;
+  const type = value.type ?? value.mode ?? value.state;
+  if (typeof type === 'string' && /^(disabled|off|none|false|0)$/i.test(type)) return 'low';
+  if (typeof type === 'string' && /^(enabled|on|true|1)$/i.test(type)) {
+    return budgetToEffort(value.budget_tokens ?? value.budget ?? value.max_tokens) ?? 'high';
+  }
+  if (value.enabled === false) return 'low';
+  if (value.enabled === true) {
+    return budgetToEffort(value.budget_tokens ?? value.max_tokens) ?? 'high';
+  }
+  const budget = budgetToEffort(value.budget_tokens ?? value.max_tokens);
+  if (budget) return budget;
+  const effort = value.effort ?? value.level;
+  if (effort !== undefined) return mapEffort(effort);
+  return undefined;
+}
+
+/**
+ * Effort final untuk satu permintaan:
+ *   reasoning_effort / reasoning.effort / rp.effort (eksplisit) menang,
+ *   lalu thinking / reasoning.enabled sebagai fallback.
+ */
+export function resolveEffort(body = {}, rp = {}) {
+  const reasoning = body.reasoning;
+  const explicit = body.reasoning_effort ?? (reasoning && typeof reasoning === 'object' ? reasoning.effort : reasoning) ?? rp.effort;
+  const mapped = mapEffort(explicit);
+  if (mapped) return mapped;
+  return effortFromThinking(body.thinking) ?? effortFromThinking(reasoning);
 }
 
 export function contentText(content) {
@@ -252,6 +307,20 @@ export function createGatewayServer({ harness, config = {}, apiKey = '', default
       if (waited.code === EXIT.STILL_RUNNING) {
         return { outcome: 'timeout', threadId, requestId, reply: '', waited };
       }
+      if (waited.code === EXIT.NEEDS_YOU) {
+        // Thread berhenti untuk minta izin tool call / jawaban: teruskan sebagai data, bukan error 502.
+        const data = waited.json ?? {};
+        return {
+          outcome: 'needs_you',
+          threadId,
+          requestId,
+          reply: String(data.reply ?? ''),
+          question: data.question ?? null,
+          approval: data.approval ?? null,
+          waited,
+          data,
+        };
+      }
       if (!waited.ok) {
         throw Object.assign(new Error(waited.stderr?.trim() || 'thread gagal'), { statusCode: 502, kind: 'upstream' });
       }
@@ -263,9 +332,17 @@ export function createGatewayServer({ harness, config = {}, apiKey = '', default
     return work();
   }
 
-  function buildCompletion({ model, reply, outcome, threadId, prompt, reasoningEffort }) {
+  function needsYouText(question, approval) {
+    const parts = [];
+    if (question) parts.push(`Thread River Pilot menunggu jawaban: ${question.question ?? question.title ?? JSON.stringify(question)}`);
+    if (approval) parts.push(`Thread River Pilot meminta izin tool call: ${approval.title ?? approval.name ?? approval.tool ?? approval.request ?? JSON.stringify(approval)}`);
+    if (!parts.length) parts.push('Thread River Pilot membutuhkan keputusan Anda (Needs you).');
+    return parts.join('\n');
+  }
+
+  function buildCompletion({ model, reply, outcome, threadId, prompt, reasoningEffort, question = null, approval = null }) {
     const created = Math.floor(Date.now() / 1000);
-    const content = reply;
+    const content = reply || (outcome === 'needs_you' ? needsYouText(question, approval) : '');
     const promptTokens = estimateTokens(prompt);
     const completionTokens = estimateTokens(reply);
     return {
@@ -291,7 +368,12 @@ export function createGatewayServer({ harness, config = {}, apiKey = '', default
         total_tokens: promptTokens + completionTokens,
         estimated: true,
       },
-      'x_river_pilot': { thread_id: threadId, outcome },
+      'x_river_pilot': {
+        thread_id: threadId,
+        outcome,
+        ...(question ? { question } : {}),
+        ...(approval ? { approval } : {}),
+      },
     };
   }
 
@@ -316,7 +398,7 @@ export function createGatewayServer({ harness, config = {}, apiKey = '', default
     const rp = body.rp && typeof body.rp === 'object' ? body.rp : {};
     const modelInput = typeof body.model === 'string' ? body.model.trim() : '';
     const model = modelInput && !/^(rp|river-pilot|openai-gateway)$/i.test(modelInput) ? modelInput : (rp.model || gateway.defaultModel || '');
-    const effort = mapEffort(body.reasoning_effort ?? body.reasoning?.effort ?? rp.effort ?? (body.thinking === false ? 'low' : undefined));
+    const effort = resolveEffort(body, rp);
     const prompt = buildPrompt(messages, { includeSystem: true });
     if (!prompt.trim()) return openaiError(res, 400, 'tidak ada pesan pengguna');
 
@@ -344,6 +426,8 @@ export function createGatewayServer({ harness, config = {}, apiKey = '', default
       threadId: result.threadId,
       prompt,
       reasoningEffort: effort,
+      question: result.question ?? null,
+      approval: result.approval ?? null,
     });
 
     if (body.stream) {
@@ -368,7 +452,7 @@ export function createGatewayServer({ harness, config = {}, apiKey = '', default
     const rp = body.rp && typeof body.rp === 'object' ? body.rp : {};
     const modelInput = typeof body.model === 'string' ? body.model.trim() : '';
     const model = modelInput && !/^(rp|river-pilot|openai-gateway)$/i.test(modelInput) ? modelInput : (rp.model || gateway.defaultModel || '');
-    const effort = mapEffort(rp.effort ?? body.reasoning_effort ?? (body.thinking === false ? 'low' : undefined));
+    const effort = resolveEffort(body, rp);
     const result = await converse({
       prompt,
       model,

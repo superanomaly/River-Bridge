@@ -15,7 +15,7 @@ export { RiverPilotError, ExecutableNotFoundError, UsageError } from './errors.j
 export { runProcess } from './proc.js';
 export * as format from './format.js';
 export { createClient } from './factory.js';
-export { createGatewayServer, mapEffort, buildPrompt, contentText, ThreadMap } from './gateway.js';
+export { createGatewayServer, mapEffort, effortFromThinking, resolveEffort, buildPrompt, contentText, ThreadMap } from './gateway.js';
 
 import { RiverPilot } from './client.js';
 import { Harness } from './harness.js';

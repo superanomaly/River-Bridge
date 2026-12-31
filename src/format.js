@@ -132,3 +132,40 @@ export function fieldArgs(fields = {}) {
   }
   return out;
 }
+
+// ------------------------------------------------------- fallback ASCII (Windows) -- //
+
+const ASCII_MAP = [
+  [/\u25CF/g, '*'],
+  [/\u25D0/g, '~'],
+  [/\u25CB/g, 'o'],
+  [/\u2713/g, 'ok'],
+  [/\u2715|\u2717/g, 'x'],
+  [/\u00B7/g, '-'],
+  [/\u2014|\u2013/g, '-'],
+  [/\u2026/g, '...'],
+  [/\u2192/g, '->'],
+  [/\u2190/g, '<-'],
+  [/\u2022/g, '*'],
+  [/[\u2018\u2019]/g, "'"],
+  [/[\u201C\u201D]/g, '"'],
+  [/\u00A0/g, ' '],
+];
+
+/** Ganti glyph Unicode tampilan dengan padanan ASCII agar tetap terbaca di konsol lama. */
+export function toAscii(text) {
+  let s = String(text ?? '');
+  for (const [re, rep] of ASCII_MAP) s = s.replace(re, rep);
+  return s;
+}
+
+/**
+ * Apakah keluaran sebaiknya ASCII? Windows memakai Unicode hanya bila konsolnya
+ * memang UTF-8 (Windows Terminal, VS Code, ConEmu, mintty). RP_ASCII=1/0 memaksa.
+ */
+export function preferAscii(env = process.env, platform = process.platform) {
+  if (env.RP_ASCII === '1' || env.RP_ASCII === 'true' || env.RP_ASCII === 'always') return true;
+  if (env.RP_ASCII === '0' || env.RP_ASCII === 'false' || env.RP_ASCII === 'never') return false;
+  if (platform !== 'win32') return false;
+  return !(env.WT_SESSION || env.TERM_PROGRAM || env.ConEmuANSI || env.TERM || /utf-?8/i.test(env.LANG ?? ''));
+}
