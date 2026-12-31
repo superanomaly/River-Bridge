@@ -9,6 +9,7 @@ function threadInfo(out, extra = {}) {
     thread_id: out.result.threadId,
     outcome: out.result.outcome,
     effort: out.effort,
+    context_window: out.contextWindowTokens || null,
     ...extra,
     usage_estimated: true,
   };

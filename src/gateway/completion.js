@@ -31,8 +31,8 @@ function readMaxTokens({ body, rp, settings }) {
   return Number.isInteger(amount) && amount > 0 ? amount : 0;
 }
 
-function readContextWindow({ body, rp, settings }) {
-  const raw = body.context_window ?? body.contextWindow ?? body.max_context_tokens ?? rp.contextWindow ?? rp.context_window ?? settings.defaultContextWindow;
+function readContextWindow({ body, rp }) {
+  const raw = body.context_window ?? body.contextWindow ?? body.max_context_tokens ?? rp.contextWindow ?? rp.context_window;
   const amount = Number(raw);
   if (raw !== undefined && raw !== null && raw !== 0 && (!Number.isFinite(amount) || amount < 0 || !Number.isInteger(amount))) {
     throw invalid('context_window harus bilangan bulat >= 0', 'context_window');
@@ -106,7 +106,8 @@ export function createCompletionService({ settings, threads, conversation, route
     const effortRequested = parseEffort(body, rp);
     const route = await router.resolveRoute(modelInput, effortRequested);
     const maxTokens = readMaxTokens({ body, rp, settings });
-    const contextWindow = readContextWindow({ body, rp, settings });
+    const requestedContextWindow = readContextWindow({ body, rp });
+    const contextWindow = requestedContextWindow || settings.defaultContextWindow || route.modelContextWindow || 0;
     const { tools, toolChoice } = readTools(body, dialect);
     const mustCall = requiresToolCall(toolChoice);
     const emit = typeof onDelta === 'function'

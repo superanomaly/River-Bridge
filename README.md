@@ -190,7 +190,7 @@ Jawaban berbentuk `chat.completion` OpenAI:
     "prompt_tokens_details": {"cached_tokens": 0},
     "completion_tokens_details": {"reasoning_tokens": 8}, "estimated": true
   },
-  "x_river_pilot": {"thread_id": "…", "outcome": "replied", "effort": "high", "usage_estimated": true}
+  "x_river_pilot": {"thread_id": "…", "outcome": "replied", "effort": "high", "context_window": 1000000, "usage_estimated": true}
 }
 ```
 
@@ -206,7 +206,7 @@ API key  : <GATEWAY_API_KEY Anda>
 Model    : river/deepseek-ai/DeepSeek-V4.1-Flash-1214   (atau apa pun dari GET /v1/models)
 ```
 
-- **OpenCode** (`opencode.json`): `"provider": {"rp": {"npm": "@ai-sdk/openai-compatible", "options": {"baseURL": "http://127.0.0.1:8787/v1", "apiKey": "…"}, "models": {"river/deepseek-ai/DeepSeek-V4.1-Flash-1214": {"name": "DeepSeek V4.1 via River"}}}}` lalu pilih model `rp/river/deepseek-ai/…`.
+- **OpenCode** (`opencode.json`): `"provider": {"rp": {"npm": "@ai-sdk/openai-compatible", "options": {"baseURL": "http://127.0.0.1:8787/v1", "apiKey": "…"}, "models": {"river/deepseek-ai/DeepSeek-V4.1-Flash-1214": {"name": "DeepSeek V4.1 via River", "reasoning": true}, "river/moonshotai/Kimi-K3.1-Pro": {"name": "Kimi K3.1 Pro via River", "reasoning": true}}}}` lalu pilih model `rp/river/deepseek-ai/…`. `"reasoning": true` membuat OpenCode menampilkan blok Thinking dan pemilih effort.
 - **Cline / Roo / Continue / SDK `openai`**: isi *Base URL* `http://127.0.0.1:8787/v1`, *API Key* = `GATEWAY_API_KEY`, *Model* = id dari `/v1/models`.
 - **Klien Responses API (Codex CLI, dsb.)**: arahkan ke `http://127.0.0.1:8787/v1` — `POST /v1/responses` didukung (string `input`, `instructions`, `tools`, `reasoning.effort`, `max_output_tokens`, `stream`).
 - Streaming: `stream: true` memakai SSE resmi (`chat.completion.chunk`, `[DONE]`; `stream_options.include_usage` menambah chunk `usage`; tool call dikirim sebagai `delta.tool_calls`). **`/v1/completions` kini juga SSE** (`text: …`). **Reasoning ikut di-stream**: gateway mem-poll transkrip thread River Pilot tiap `gatewayStreamPollMs` (bawaan 250 ms) selama thread bekerja, lalu mengirim `delta.reasoning_content` bertahap (blok "Pemikiran" di OpenCode), diikuti `delta.content` bertahap saat jawaban tumbuh; non-stream memuat `message.reasoning_content`. Semua SSE tetap mengirim header segera + heartbeat komentar tiap 15 detik. `/v1/responses` menambahkan item `reasoning` dan event `response.reasoning_summary_text.delta` / `response.output_text.delta`.
@@ -225,7 +225,7 @@ Model    : river/deepseek-ai/DeepSeek-V4.1-Flash-1214   (atau apa pun dari GET /
 | `reasoning: { enabled: false }` | → `low` (tanpa `reasoning_effort`, `reasoning.enabled`/`budget_tokens` dipetakan seperti `thinking`) |
 | (tidak diisi) | pakai `gatewayEffort`, lalu `defaultEffort` |
 | `max_tokens` / `max_completion_tokens` / `max_output_tokens` | batas token keluaran: model diberi tahu di prompt (`[Batas keluaran]`) dan balasan dipotong keras (±4 karakter/token); kena potong → `finish_reason: "length"` + `x_river_pilot.truncated: true` |
-| `context_window` / `contextWindow` / `max_context_tokens` | anggaran konteks: riwayat dipangkas agar muat, dan nilai diteruskan ke `set_model` thread (mis. `200000` atau `1000000`; nilai yang ditolak model → `400` dengan pesan aslinya) |
+| `context_window` / `contextWindow` / `max_context_tokens` | anggaran konteks: riwayat dipangkas agar muat, dan nilai diteruskan ke `set_model` thread (mis. `200000` atau `1000000`; nilai yang ditolak model → `400` dengan pesan aslinya). **Bila tidak diisi**: pakai `gatewayContextWindow`, lalu default per model — **DeepSeek dan Kimi 1.000.000** (lainnya bawaan River Pilot). `GET /v1/models` melaporkan `context_window` yang sama dan balasan memuat `x_river_pilot.context_window` |
 | `tools` / `functions` (Chat) dan `tools` (Responses) | definisi fungsi masuk prompt; model harus membalas **JSON penuh** `{"tool_calls":[…]}` (bukan JSON di tengah prosa, nama alat harus terdaftar, `arguments` valid); gateway mengembalikan `message.tool_calls` OpenAI + `finish_reason: "tool_calls"` |
 | `tool_choice` / `function_call` | `none` → tools tidak ditawarkan · `required`/`any` → wajib panggil satu alat: satu pengingat dikirim ke thread yang sama, bila tetap tidak memanggil → `422 tool_call_required` · `{name}` → wajib alat itu · `auto` → bebas |
 | `stream: true` | SSE `chat.completion.chunk` + `[DONE]` (Chat) dan SSE teks `text: …` (Completions); `delta.reasoning_content` bertahap dari transkrip bila ada, lalu `delta.content`; `stream_options.include_usage` → chunk `usage` terakhir; tool call → `delta.tool_calls`; heartbeat `: ping` tiap 15 dtk |
@@ -240,6 +240,7 @@ Model    : river/deepseek-ai/DeepSeek-V4.1-Flash-1214   (atau apa pun dari GET /
 - `per-user`: satu thread per `user`; `shared`: satu thread bersama berjudul `gatewayThread`.
 - Permintaan untuk **percakapan yang sama** (`user`, `conversation_id`, atau `X-RP-Thread` yang sama) diserialkan dengan kunci per percakapan; percakapan berbeda tidak saling menunggu.
 - Thread lama yang sudah dihapus diganti otomatis bila datang lewat peta `user`/`conversation_id`.
+- **Model & multi akun/provider**: daftar model diambil hidup dari River Pilot (`harness.models()`), jadi semua akun/sign-in dan provider yang terpasang di River Pilot ikut terdaftar (`provider`, `owned_by`, `efforts`, `context_window`). Id model (`provider/model`) diteruskan apa adanya ke River Pilot sehingga akun yang tepat dipilih oleh River Pilot; pindah model/effort antar provider pada thread yang sama memakai `act set_model` sekaligus dengan `contextWindow` (agar nilai 1M tidak terhapus). Alias `rp`/`river-pilot`/`openai-gateway` memakai model default aktif River Pilot (`model_route`).
 
 ### Pencatatan token
 
@@ -304,7 +305,7 @@ Bisa dipindah hanya bila Anda minta: `RP_CONFIG=<path>` atau `RP_STATE_DIR=<fold
 | `gatewayCwd` / `gatewayWorktree` / `gatewayFlags` | `""` / `false` / `[]` | opsi thread gateway |
 | `gatewayModel` | `""` | model bawaan gateway |
 | `gatewayEffort` | `""` | reasoning effort bawaan gateway (`low`/`medium`/`high`/`max`) |
-| `gatewayContextWindow` | `0` | context window bawaan thread gateway (0 = bawaan model) |
+| `gatewayContextWindow` | `0` | context window bawaan thread gateway; `0` = default per model (**DeepSeek & Kimi: 1.000.000 token**, lainnya bawaan River Pilot) |
 | `gatewayMaxTokens` | `0` | batas token keluaran bawaan gateway (0 = tanpa batas) |
 | `gatewayTimeoutSecs` | `300` | batas tunggu balasan gateway |
 | `gatewayApiKey` | `""` | kunci Bearer gateway (diisi `rp key new`; kosong = `rp serve` menolak jalan kecuali `--no-auth`) |
@@ -358,6 +359,7 @@ src/gateway/rate-limit.js  rate limit jendela geser
 src/gateway/locks.js       kunci per-thread (bebas deadlock)
 src/gateway/settings.js    snapshot konfigurasi gateway
 src/gateway/routing.js     model & effort, daftar model
+src/gateway/model-defaults.js default context window per keluarga model (DeepSeek/Kimi 1M)
 src/gateway/threads.js     buat thread, setelan thread, izin thread/cwd/override
 src/gateway/conversation.js percakapan, antrean per thread, timeout/busy
 src/gateway/stream-poller.js poll transkrip River Pilot selama thread bekerja → delta reasoning/konten

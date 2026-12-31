@@ -3,6 +3,20 @@
 Semua perubahan penting proyek ini dicatat di sini. Format mengikuti Keep a Changelog;
 versi mengikuti SemVer.
 
+## [2.4.0] — 2026-12-31
+
+Context window default 1M untuk DeepSeek & Kimi, reasoning/thinking selaras, dan pemindahan model antar akun/provider yang aman.
+
+### Baru & perbaikan
+- **Default context window 1.000.000 token untuk DeepSeek dan Kimi** (`src/gateway/model-defaults.js`): bila permintaan tidak menyebut `context_window` dan `gatewayContextWindow` 0, gateway memakai 1M untuk trimming prompt, melaporkannya di `GET /v1/models` (`context_window`), di `x_river_pilot.context_window`, dan menerapkannya ke thread River Pilot (`act set_model contextWindow:=1000000`) **segera setelah thread dibuat** (sebelum `wait`), bukan setelah balasan.
+- **Bug diperbaiki**: berpindah model/effort pada thread yang sudah ada mengirim `act set_model` tanpa `contextWindow`, sehingga River Pilot mengosongkan context window thread (kembali `null`). Patch kini selalu menyertakan `contextWindow` bila ada nilai berlaku; permintaan berikutnya tanpa `context_window` mengembalikan thread ke default 1M.
+- **Bug diperbaiki**: state thread yang dibuat tanpa model terpetakan (`model: null`) tidak bisa dipindah ke model eksplisit karena syarat `state.model && ...`; sekarang perbandingan langsung.
+- Alias `rp`/`river-pilot`/`openai-gateway` memakai model default aktif River Pilot (`backend model_route`, di-cache) sehingga default 1M juga berlaku untuk alias; gagal `model_route` → fallback tanpa context window.
+- `context_window` eksplisit > `gatewayContextWindow` > default model. Effort/thinking (`reasoning_effort`, `reasoning.effort`, `thinking`, `rp.effort`) dipetakan ke level yang didukung model (`medium` → `high` pada `low/high/max`).
+- `rp models` menampilkan kolom **CONTEXT** (`1M`), `README` OpenCode contoh menyertakan `"reasoning": true` (blok Thinking + pemilih effort) dan documented multi akun/provider.
+- `tests/context.test.js` (11 tes): default model, `/v1/models` context_window, penerapan sebelum wait, override eksplisit/config, alias rp + modelRoute gagal, multi akun/provider (list + routing + pindah model di thread yang sama), state lama `model: null`.
+- Terverifikasi live terhadap River Pilot: DeepSeek & Kimi thread `contextWindow: 1000000`, reasoning+content streaming keduanya (Kimi 9 delta reasoning), pindah DeepSeek ↔ Kimi di thread yang sama tetap 1M, `context_window: 200000` eksplisit lalu kembali 1M, `thinking` budget 4096 → effort high, 2 user paralel → 2 thread 1M.
+
 ## [2.3.0] — 2026-12-31
 
 Streaming reasoning + konten bertahap untuk klien OpenAI-compatible (OpenCode, dsb.).

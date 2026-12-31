@@ -59,10 +59,8 @@ export function createThreadService({ harness, settings, threadMap, warn = () =>
     remember(threadId, { ...(threadState.get(threadId) ?? {}), ...patch });
   }
 
-  async function afterReply(threadId, { fresh, contextWindow }) {
-    if (!fresh) return;
-    if (contextWindow > 0) await applyThreadSettings(threadId, { contextWindow });
-    if (!settings.placementAfter) return;
+  async function afterReply(threadId, { fresh }) {
+    if (!fresh || !settings.placementAfter) return;
     try {
       await harness.act('set_placement', { id: threadId, placement: settings.placementAfter });
     } catch (error) {

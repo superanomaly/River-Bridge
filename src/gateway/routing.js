@@ -1,13 +1,22 @@
 import { mapEffort, nearestEffort } from './effort.js';
 import { httpError } from './http.js';
+import { defaultContextWindowFor } from './model-defaults.js';
 
 const CORE_MODEL = /^(rp|river-pilot|openai-gateway)$/i;
 const MODELS_TTL_MS = 60_000;
 const SECONDS_PER_MS = 1000;
 
+function contextWindowOf(entry) {
+  const reported = Number(entry?.contextWindow ?? entry?.context_window);
+  if (Number.isFinite(reported) && reported > 0) return reported;
+  const fallback = defaultContextWindowFor(entry?.id);
+  return fallback > 0 ? fallback : null;
+}
+
 export function createModelRouter({ harness, settings, clock = () => Date.now() }) {
   let cache = null;
   let cachedAt = 0;
+  let defaultModelRequest = null;
 
   async function getModels({ refresh = false } = {}) {
     const now = clock();
@@ -24,6 +33,27 @@ export function createModelRouter({ harness, settings, clock = () => Date.now() 
     return cache;
   }
 
+  async function askDefaultModel() {
+    if (typeof harness.modelRoute !== 'function') return '';
+    const result = await harness.modelRoute();
+    const data = result?.json ?? {};
+    const model = data.model ? String(data.model) : '';
+    if (!model) return '';
+    const provider = data.provider ? String(data.provider) : '';
+    return provider && !model.startsWith(`${provider}/`) ? `${provider}/${model}` : model;
+  }
+
+  async function resolveDefaultModel() {
+    if (settings.defaultModel) return settings.defaultModel;
+    if (!defaultModelRequest) {
+      defaultModelRequest = askDefaultModel().catch(() => {
+        defaultModelRequest = null;
+        return '';
+      });
+    }
+    return defaultModelRequest;
+  }
+
   function effectiveEffort(effort, supported) {
     if (effort) return supported ? nearestEffort(effort, supported) : effort;
     if (!settings.defaultEffort) return undefined;
@@ -33,7 +63,7 @@ export function createModelRouter({ harness, settings, clock = () => Date.now() 
 
   async function resolveRoute(modelInput, effort) {
     const wantsModel = modelInput && !CORE_MODEL.test(modelInput) ? modelInput : '';
-    const model = wantsModel || settings.defaultModel || '';
+    const model = wantsModel || (await resolveDefaultModel());
     let models = await getModels();
     let found = null;
     if (model && models) {
@@ -52,7 +82,7 @@ export function createModelRouter({ harness, settings, clock = () => Date.now() 
       }
     }
     const supported = Array.isArray(found?.efforts) && found.efforts.length ? found.efforts : null;
-    return { model, effort: effectiveEffort(effort, supported) };
+    return { model, effort: effectiveEffort(effort, supported), modelContextWindow: defaultContextWindowFor(model) };
   }
 
   async function listModels() {
@@ -69,14 +99,14 @@ export function createModelRouter({ harness, settings, clock = () => Date.now() 
       provider: entry.provider,
       api: entry.api,
       efforts: entry.efforts,
-      context_window: entry.contextWindow ?? entry.context_window ?? null,
+      context_window: contextWindowOf(entry),
       badge: entry.offer?.badge ?? null,
     }));
     if (settings.defaultModel && !data.some((entry) => entry.id === settings.defaultModel)) {
-      data.unshift({ id: settings.defaultModel, object: 'model', created, owned_by: 'river-pilot' });
+      data.unshift({ id: settings.defaultModel, object: 'model', created, owned_by: 'river-pilot', context_window: contextWindowOf({ id: settings.defaultModel }) });
     }
     return data;
   }
 
-  return { getModels, resolveRoute, listModels };
+  return { getModels, resolveRoute, resolveDefaultModel, listModels };
 }

@@ -53,15 +53,22 @@ export function createConversationService({ harness, settings, threadMap, thread
   function settingsPatch(threadId, route, windowTokens) {
     const state = threads.threadState.get(threadId) ?? null;
     const patch = {};
-    if (windowTokens > 0 && state?.contextWindow !== windowTokens) patch.contextWindow = windowTokens;
-    if (state) {
-      if (route.model && state.model && state.model !== route.model) patch.model = route.model;
-      if (route.effort && state.effort && state.effort !== route.effort) patch.effort = route.effort;
+    if (!state) {
+      if (route.model) patch.model = route.model;
+      if (route.effort) patch.effort = route.effort;
+      if (windowTokens > 0) patch.contextWindow = windowTokens;
       return patch;
     }
-    if (route.model) patch.model = route.model;
-    if (route.effort) patch.effort = route.effort;
+    if (route.model && state.model !== route.model) patch.model = route.model;
+    if (route.effort && state.effort !== route.effort) patch.effort = route.effort;
+    if (windowTokens > 0 && (Object.keys(patch).length > 0 || state.contextWindow !== windowTokens)) {
+      patch.contextWindow = windowTokens;
+    }
     return patch;
+  }
+
+  async function applyNewThreadSettings(threadId, windowTokens) {
+    if (windowTokens > 0) await threads.applyThreadSettings(threadId, { contextWindow: windowTokens });
   }
 
   function assertNotBusy(threadId) {
@@ -123,6 +130,7 @@ export function createConversationService({ harness, settings, threadMap, thread
         fresh = true;
         threads.threadState.set(threadId, { model: route.model || null, effort: route.effort || null, contextWindow: 0 });
         if (key) threadMap.set(key, threadId);
+        await applyNewThreadSettings(threadId, windowTokens);
       };
 
       if (!threadId && key === 'shared') {
@@ -164,7 +172,7 @@ export function createConversationService({ harness, settings, threadMap, thread
       }
       if (poller) await poller.finalize();
       const transcript = poller ? poller.snapshot() : null;
-      await threads.afterReply(threadId, { fresh, contextWindow: windowTokens });
+      await threads.afterReply(threadId, { fresh });
       const result = waitedResult(waited, { threadId, requestId, limit });
       return transcript ? { ...result, transcript } : result;
     };

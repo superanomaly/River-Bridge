@@ -1,4 +1,8 @@
 import { clip, fmtTime, fmtRelative, fmtDuration, pick, asText, displayWidth } from './format.js';
+import { defaultContextWindowFor } from './gateway/model-defaults.js';
+
+const THOUSAND = 1_000;
+const MILLION = 1_000_000;
 
 const ID_CHARS = 8;
 const TITLE_WIDTH = 40;
@@ -194,11 +198,20 @@ export function renderBoard(entries, { ink, now = new Date(), events = DEFAULT_B
   return out.join('\n').trimEnd();
 }
 
+function formatContextWindow(model) {
+  const reported = Number(model?.contextWindow ?? model?.context_window);
+  const tokens = Number.isFinite(reported) && reported > 0 ? reported : defaultContextWindowFor(model?.id);
+  if (!tokens) return '-';
+  if (tokens >= MILLION) return `${tokens / MILLION}M`;
+  if (tokens >= THOUSAND) return `${Math.round(tokens / THOUSAND)}K`;
+  return String(tokens);
+}
+
 export function renderModels(data, { ink } = {}) {
   if (!data) return '';
   const models = Array.isArray(data.models) ? data.models : [];
   const out = [ink.paint(`MODEL (${models.length})`, 'bold', 'gray')];
-  const rows = [header(ink, 'ID', 'PROVIDER', 'API', 'EFFORT', 'BADGE')];
+  const rows = [header(ink, 'ID', 'PROVIDER', 'API', 'EFFORT', 'CONTEXT', 'BADGE')];
   for (const m of models) {
     const badge = m.offer?.badge ?? '';
     rows.push([
@@ -206,6 +219,7 @@ export function renderModels(data, { ink } = {}) {
       m.provider ?? '-',
       m.api ?? '-',
       Array.isArray(m.efforts) ? m.efforts.join('/') : '-',
+      formatContextWindow(m),
       badge,
     ]);
   }
