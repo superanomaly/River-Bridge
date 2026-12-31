@@ -195,6 +195,18 @@ test('findExe menghormati RP_EXE dan PATH non-Windows', () => {
   assert.equal(none, null);
 });
 
+test('config: gatewayApiKey tersimpan lewat setConfigValue dan terbaca loadConfig', async () => {
+  const { setConfigValue } = await import('../src/config.js');
+  const tmp = process.env.TMPDIR || process.env.TEMP || '/tmp';
+  const file = `${tmp}/rp_key_cfg_${Date.now()}.json`;
+  setConfigValue('gatewayApiKey', 'sk-rp-abc', { file });
+  const loaded = loadConfig({}, process.platform, file);
+  assert.equal(loaded.config.gatewayApiKey, 'sk-rp-abc');
+  // RP_CONFIG_GATEWAY_API_KEY menimpa
+  const fromEnv = loadConfig({ RP_CONFIG_GATEWAY_API_KEY: 'sk-rp-env' }, process.platform, file);
+  assert.equal(fromEnv.config.gatewayApiKey, 'sk-rp-env');
+});
+
 test('format: waktu, durasi, clip, fieldArgs', () => {
   const now = new Date('2026-12-31T10:00:00Z');
   assert.equal(fmt.fmtRelative('2026-12-31T09:59:40Z', now), 'baru saja');

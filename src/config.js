@@ -19,6 +19,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   gatewayWorktree: false,  // thread gateway di worktree baru
   gatewayFlags: [],        // flag ekstensi untuk thread gateway
   gatewayModel: '',        // model bawaan gateway (kosong = defaultModel)
+  gatewayApiKey: '',       // kunci Bearer gateway (kosong = tanpa auth; buat dengan `rp key new`)
 });
 
 function homeDir(env) {
@@ -87,6 +88,27 @@ export function saveConfig(config, { env = process.env, platform = process.platf
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
   return file;
+}
+
+/** Baca berkas config apa adanya (objek kosong bila belum ada), untuk update sebagian. */
+export function readConfigFile({ env = process.env, platform = process.platform, file = null } = {}) {
+  const target = file ? path.resolve(file) : configPath(env, platform);
+  try {
+    const data = JSON.parse(fs.readFileSync(target, 'utf8'));
+    if (data && typeof data === 'object' && !Array.isArray(data)) return { data, path: target };
+  } catch {
+    /* belum ada / rusak */
+  }
+  return { data: {}, path: target };
+}
+
+/** Set satu kunci di berkas config tanpa menghapus kunci lain. */
+export function setConfigValue(key, value, { env = process.env, platform = process.platform, file = null } = {}) {
+  const { data, path: target } = readConfigFile({ env, platform, file });
+  data[key] = value;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  return target;
 }
 
 function isFile(candidate) {

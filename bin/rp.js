@@ -2,13 +2,14 @@
 // rp — CLI profesional untuk River Pilot (Windows, Linux, macOS).
 
 import process from 'node:process';
+import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 import { RiverPilot, EXIT } from '../src/client.js';
 import { Harness, HARNESS_MAP } from '../src/harness.js';
-import { DEFAULT_CONFIG, configPath, loadConfig, saveDefaultConfig, readRiverConfigSummary, riverConfigPath } from '../src/config.js';
+import { DEFAULT_CONFIG, configPath, loadConfig, saveDefaultConfig, setConfigValue, readRiverConfigSummary, riverConfigPath } from '../src/config.js';
 import { UsageError } from '../src/errors.js';
 import { createInk, clip, fmtRelative, fmtTime, pick, asText } from '../src/format.js';
 import * as views from '../src/views.js';
@@ -153,10 +154,13 @@ LANTAI RENDAH (sama persis dengan harness)
 UTILITAS
   doctor                      cek exe, config, daemon, Chief of Staff, model
   config [show|path|init]     kelola konfigurasi rp
+  key [show] [--reveal]       lihat kunci API gateway (sumber: env GATEWAY_API_KEY atau config gatewayApiKey)
+  key new                     buat kunci acak sk-rp-… dan simpan ke config rp
+  key set <kunci>             simpan kunci pilihan Anda  ·  key clear  hapus kunci
   api                         peta padanan tool harness → perintah rp → metode API
-  serve [--port 8787] [--host 127.0.0.1] [--key K] [--thread T] [--cwd D] [--timeout N]
+  serve [--port 8787] [--host 127.0.0.1] [--key K] [--gen-key] [--thread T] [--cwd D] [--timeout N]
                               jalankan gateway OpenAI-compatible (/v1/chat/completions, /v1/models)
-                              auth: GATEWAY_API_KEY; model default: config gatewayModel / defaultModel
+                              auth: --key / GATEWAY_API_KEY / config gatewayApiKey; model default: gatewayModel
 
 Kode keluar sama dengan CLI River Pilot: 0 selesai · 1 gagal · 2 butuh Anda · 3 masih jalan · 64 pemakaian · 69 tak terjangkau · 70 ditolak.
 `;
@@ -736,13 +740,74 @@ async function main() {
       return;
     }
 
+    // ------------------------------------------------------ kunci gateway -- //
+    case 'key': {
+      const o = parseOpts(args, { flags: ['reveal', 'json'], values: [] });
+      const sub = o._[0] ?? 'show';
+      const cfgFile = opts.config ? path.resolve(opts.config) : configPath();
+      const envKey = process.env.GATEWAY_API_KEY || process.env.RP_GATEWAY_API_KEY || '';
+      const cfgKey = String(config.gatewayApiKey ?? '');
+      const source = envKey ? 'env GATEWAY_API_KEY' : cfgKey ? `config ${cfgFile}` : 'tidak ada';
+      const active = envKey || cfgKey;
+      if (sub === 'new' || sub === 'generate' || sub === 'gen') {
+        const key = `sk-rp-${crypto.randomBytes(24).toString('hex')}`;
+        const file = setConfigValue('gatewayApiKey', key, { file: opts.config });
+        if (opts.json || o.json) out(JSON.stringify({ key, path: file }));
+        else {
+          out(key);
+          out(ink.paint(`disimpan ke ${file}`, 'gray'));
+          out('Pakai:  -H "Authorization: Bearer <kunci>"   (atau set GATEWAY_API_KEY=<kunci>)');
+        }
+        return;
+      }
+      if (sub === 'clear' || sub === 'remove') {
+        const file = setConfigValue('gatewayApiKey', '', { file: opts.config });
+        out(opts.json || o.json ? JSON.stringify({ cleared: true, path: file }) : `kunci gateway dihapus dari ${file}`);
+        if (envKey) out(ink.paint('peringatan: GATEWAY_API_KEY di environment masih aktif', 'yellow'));
+        return;
+      }
+      if (sub === 'set') {
+        const value = o._[1];
+        if (!value) throw new UsageError('pakai: rp key set <kunci>');
+        const file = setConfigValue('gatewayApiKey', String(value), { file: opts.config });
+        out(opts.json || o.json ? JSON.stringify({ path: file }) : `kunci gateway disimpan ke ${file}`);
+        return;
+      }
+      // show
+      if (opts.json || o.json) {
+        out(JSON.stringify({ active: active || null, source, configKey: cfgKey || null, envKey: envKey || null, file: cfgFile }));
+        return;
+      }
+      if (!active) {
+        out('Belum ada kunci gateway.');
+        out('Buat dengan:  rp key new       (disimpan di config rp, dipakai `rp serve`)');
+        out('Atau set env:  GATEWAY_API_KEY=rahasia   (dipakai `rp serve` dan dicek saat request)');
+        out('Tanpa kunci, gateway bind 127.0.0.1 dan menerima request tanpa Authorization (hanya lokal).');
+        return;
+      }
+      out(`kunci     ${o.reveal ? active : `${active.slice(0, 8)}…${active.slice(-4)}`}`);
+      if (!o.reveal) out(ink.paint('(pakai `rp key show --reveal` untuk melihat lengkap)', 'gray'));
+      out(`sumber    ${source}`);
+      out(`berkas    ${cfgFile}`);
+      return;
+    }
+
     // ---------------------------------------------- gateway OpenAI-compatible -- //
     case 'serve':
     case 'gateway': {
-      const o = parseOpts(args, { flags: [], values: ['port', 'host', 'key', 'timeout', 'thread', 'cwd'] });
+      const o = parseOpts(args, { flags: ['gen-key'], values: ['port', 'host', 'key', 'timeout', 'thread', 'cwd'] });
       const port = Number(o.port ?? process.env.RP_GATEWAY_PORT ?? config.gatewayPort ?? 8787);
       const host = o.host ?? process.env.RP_GATEWAY_HOST ?? config.gatewayHost ?? '127.0.0.1';
-      const apiKey = o.key ?? process.env.GATEWAY_API_KEY ?? process.env.RP_GATEWAY_API_KEY ?? config.gatewayApiKey ?? '';
+      let keyInfo = '';
+      let apiKey = o.key ?? process.env.GATEWAY_API_KEY ?? process.env.RP_GATEWAY_API_KEY ?? config.gatewayApiKey ?? '';
+      const cfgFile = opts.config ? path.resolve(opts.config) : configPath();
+      if (o['gen-key'] && !apiKey) {
+        apiKey = `sk-rp-${crypto.randomBytes(24).toString('hex')}`;
+        setConfigValue('gatewayApiKey', apiKey, { file: opts.config });
+        keyInfo = `baru, disimpan ke ${cfgFile}`;
+      } else if (apiKey) {
+        keyInfo = o.key ? '--key' : process.env.GATEWAY_API_KEY || process.env.RP_GATEWAY_API_KEY ? 'env GATEWAY_API_KEY' : `config ${cfgFile}`;
+      }
       const gatewayConfig = {
         ...config,
         gatewayThread: o.thread ?? config.gatewayThread,
@@ -762,7 +827,7 @@ async function main() {
       out(`  http://${host}:${port}/v1`);
       out(`  model          ${gatewayConfig.gatewayModel || gatewayConfig.defaultModel || '(bawaan River Pilot)'}`);
       out(`  thread         ${gatewayConfig.gatewayThread}`);
-      out(`  auth           ${apiKey ? 'Bearer GATEWAY_API_KEY aktif' : 'TANPA kunci (set GATEWAY_API_KEY untuk mengaktifkan)'}`);
+      out(`  auth           ${apiKey ? `Bearer aktif (${keyInfo || 'kunci'})` : 'TANPA kunci (jalankan `rp key new` atau set GATEWAY_API_KEY)'}`);
       out('');
       out('Contoh:');
       out(`  curl http://${host}:${port}/v1/chat/completions \\`);

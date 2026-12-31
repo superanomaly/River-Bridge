@@ -46,7 +46,7 @@ rp [--json] [--no-color] [--exe PATH] [--config PATH] [--target NAMA] <perintah>
 | Runtime & akun | `status` · `runtime` · `daemon <status\|start\|stop\|…>` · `hosts` · `targets` · `target add\|remove` · `search <kata>` · `context <id>` · `history <id>` · `waiting <id>` · `board [--events N]` · `warps` |
 | Low level | `act <nama> k=v k:=json` · `workflow <op> [--thread T] k=v` · `backend <metode> k=v` · `call <json\|->` · `exec [--host H] [--stdin] -- <cmd>` · `raw <args…>` · `skill [--memory]` · `setup <dest>` |
 | Gateway | `serve [--port 8787] [--host 127.0.0.1] [--key K] [--thread T] [--cwd D] [--timeout N]` |
-| Utilitas | `doctor` · `config [show\|path\|init]` · `api` · `--help` · `--version` |
+| Utilitas | `doctor` · `config [show\|path\|init]` · `key [show\|new\|set\|clear]` · `api` · `--help` · `--version` |
 
 Kode keluar sama persis dengan `river-pilot cli`: `0` selesai · `1` gagal · `2` thread butuh Anda · `3` masih jalan saat timeout · `64` pemakaian · `69` River Pilot tak terjangkau/tidak ditemukan · `70` ditolak. Dengan `--json`, `rp` mencetak JSON mentah dari River Pilot.
 
@@ -120,20 +120,49 @@ const res = await rp.cli(['thread', 'list', '--json']);   // mentah
 
 ## 4. Gateway OpenAI-compatible
 
+### Kunci API (`GATEWAY_API_KEY`) — dari mana?
+
+Tidak ada kunci dari River Pilot yang perlu Anda ambil: gateway memakai daemon River Pilot yang sudah login di mesin ini (sesi akun River disimpan River Pilot sendiri di `%APPDATA%\river-pilot\config.toml`, dan `rp` tidak pernah membacanya). `GATEWAY_API_KEY` adalah **rahasia pilihan Anda sendiri** antara klien dan gateway lokal. Ada tiga cara memasangnya (urutan prioritas):
+
+| Sumber | Cara |
+|---|---|
+| flag | `rp serve --key <kunci>` |
+| env | `GATEWAY_API_KEY=<kunci>` (alias `RP_GATEWAY_API_KEY`, atau `RP_CONFIG_GATEWAY_API_KEY`) |
+| config | `rp key new` → mengisi `gatewayApiKey` di `%APPDATA%\rp\config.json` (Linux: `~/.config/rp/config.json`) |
+
 ```bash
-export GATEWAY_API_KEY=rahasia                    # opsional; kalau di-set, wajib Bearer yang cocok
+rp key new                          # buat kunci acak sk-rp-… dan simpan ke config rp
+rp key                              # lihat kunci aktif (sumber + 8…4 karakter)
+rp key show --reveal                # tampilkan lengkap
+rp key set <kunci-pilihan-anda>     # pakai kunci sendiri
+rp key clear                        # hapus kunci dari config
+rp serve --gen-key                  # buat kunci saat serve jika belum ada
+```
+
+Bila tidak ada kunci sama sekali, gateway tetap jalan tetapi **tanpa auth** dan hanya bind `127.0.0.1` (lokal). Begitu kunci ada, setiap request wajib `Authorization: Bearer <kunci>`; tanpa itu dijawab `401 invalid_api_key`.
+
+```bash
 export RP_CONFIG_gatewayModel="river/deepseek-ai/DeepSeek-V4.1-Flash-1214"   # opsional
 rp serve --port 8787                              # atau: rp gateway
 ```
 
 ```bash
 curl http://127.0.0.1:8787/v1/chat/completions \
-  -H "Authorization: Bearer ${GATEWAY_API_KEY}" \
+  -H "Authorization: Bearer $(rp key show --reveal | head -1 | awk '{print $2}')" \
   -H "Content-Type: application/json" \
   --data '{
     "model": "river/deepseek-ai/DeepSeek-V4.1-Flash-1214",
     "messages": [{"role": "user", "content": "Halo!"}]
   }'
+```
+
+Di PowerShell (Windows):
+
+```powershell
+$key = (rp key show --reveal | Select-Object -First 1) -replace '^kunci\s+', ''
+Invoke-RestMethod -Uri http://127.0.0.1:8787/v1/chat/completions -Method Post `
+  -Headers @{ Authorization = "Bearer $key" } -ContentType 'application/json' `
+  -Body '{"model":"river/deepseek-ai/DeepSeek-V4.1-Flash-1214","messages":[{"role":"user","content":"Halo!"}]}'
 ```
 
 Jawaban berbentuk `chat.completion` OpenAI:
@@ -205,6 +234,7 @@ Berkas: `~/.config/rp/config.json` (Linux/macOS) atau `%APPDATA%\rp\config.json`
 | `gatewayThread` | `"OpenAI Gateway"` | judul thread bersama gateway |
 | `gatewayCwd` / `gatewayWorktree` / `gatewayFlags` | `""` / `false` / `[]` | opsi thread gateway |
 | `gatewayModel` | `""` | model bawaan gateway |
+| `gatewayApiKey` | `""` | kunci Bearer gateway (diisi `rp key new`; kosong = tanpa auth) |
 
 Semua kunci bisa ditimpa lewat env: `RP_CONFIG_<KUNCI_UPPER_SNAKE>` (mis. `RP_CONFIG_GATEWAY_MODEL`), `RP_EXE`, `RP_CONFIG`, `RP_TARGET`, `GATEWAY_API_KEY`.
 
