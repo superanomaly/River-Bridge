@@ -24,13 +24,14 @@ Refactor arsitektur: modul per tanggung jawab, kode sumber tanpa komentar, lint 
 - `readRiverConfigSummary` hanya mengembalikan `null` untuk berkas tidak ada; error lain dilempar.
 - `rp last`/`rp chief "pesan"` tidak lagi memanggil `chief` sia-sia saat mengirim pesan.
 - `install.mjs` fallback wrapper memakai kutip tunggal shell yang benar (path dengan `"`/`$`/`'`).
+- stdin CLI (`rp exec --stdin`, `rp call -`, `rp new/send --stdin`/`-`) dibaca lewat stream, bukan `readFileSync(0)`: di Linux/Node 20+ `readFileSync(0)` bisa melempar `EAGAIN` pada pipe dan dulu dianggap stdin kosong sehingga batas 1 MiB lolos diam-diam; sekarang stdin besar selalu ditolak dengan pesan jelas.
 
 ### Gaya & alat
 - Semua komentar dihapus dari kode sumber (shebang dipertahankan); dokumentasi ada di README, `rp --help`, dan `docs/`.
 - `scripts/lint.mjs` (menggantikan `scripts/check.mjs`): `node --check`, tanpa komentar, tanpa tab/spasi akhir/CRLF, final newline, maksimal satu baris kosong, tanpa `console.*` di `src/`, batas modul gateway, tanpa impor melingkar.
 - `scripts/format.mjs`: LF, tanpa spasi akhir, satu baris kosong maksimal, final newline (`--check` untuk CI).
 - `tests/cli.test.js` (7 tes): argumen, `@file`, registry perintah, konteks CLI; total 103 tes.
-- CI: `npm run lint`, `npm run format:check`, `npm test` di Node 18/20/22/24 × Windows/Linux.
+- CI: `npm run lint`, `npm run format:check`, `npm test` di Node 18/20/22/24 × Windows/Linux; memakai `actions/checkout@v7` dan `actions/setup-node@v7` (runtime node24, tanpa peringatan deprecation).
 
 ## [2.1.0] — 2026-12-31
 

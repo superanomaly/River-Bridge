@@ -27,7 +27,7 @@ async function backend(ctx) {
 async function call(ctx) {
   const raw = ctx.args[0];
   if (!raw) throw new UsageError('pakai: rp call <json|->');
-  const text = raw === '-' ? readStdinText() : raw;
+  const text = raw === '-' ? await readStdinText() : raw;
   let request;
   try {
     request = JSON.parse(text);
@@ -49,7 +49,7 @@ async function raw(ctx) {
 async function exec(ctx) {
   const o = parseOpts(ctx.args, { flags: ['stdin'], values: ['host', 'timeout'] });
   if (!o._.length) throw new UsageError('pakai: rp exec [--host H] [--stdin] -- <perintah...>');
-  const input = o.stdin ? readStdinText() : undefined;
+  const input = o.stdin ? await readStdinText() : undefined;
   const result = await ctx.h.exec({ host: o.host, stdin: o.stdin, timeoutSecs: o.timeout, command: o._, input });
   if (result.stdout) ctx.stdout.write(result.stdout);
   if (result.stderr) ctx.stderr.write(result.stderr);

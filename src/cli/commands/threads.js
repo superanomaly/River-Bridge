@@ -38,7 +38,7 @@ async function create(ctx) {
     flags: ['worktree', 'wait', 'stdin'],
     values: ['title', 'cwd', 'model', 'effort', 'branch', 'host', 'key', 'flag', 'timeout'],
   });
-  const message = resolveMessage(o._, { stdin: o.stdin });
+  const message = await resolveMessage(o._, { stdin: o.stdin });
   if (!message) throw new UsageError('pesan wajib diisi: rp new "kerjakan ..."');
   const result = await ctx.h.create(message, {
     cwd: o.cwd,
@@ -59,7 +59,7 @@ async function create(ctx) {
 async function send(ctx) {
   const o = parseOpts(ctx.args, { flags: ['steer', 'wait', 'stdin'], values: ['key', 'timeout'] });
   const thread = needThread(o._[0]);
-  const message = resolveMessage(o._.slice(1), { stdin: o.stdin });
+  const message = await resolveMessage(o._.slice(1), { stdin: o.stdin });
   if (!message) throw new UsageError('pesan wajib diisi: rp send <thread> "pesan"');
   const result = await ctx.h.send(thread, message, { steer: o.steer, wait: o.wait, key: o.key, timeoutSecs: o.timeout });
   ctx.show(result, (json) => (typeof json === 'string' ? json : stringify(json)));

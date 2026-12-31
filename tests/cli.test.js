@@ -67,13 +67,13 @@ test('checkEffort, needThread, stringify', () => {
   assert.equal(stringify(null), '');
 });
 
-test('resolveMessage: @file, campuran posisional, dan berkas hilang', () => {
+test('resolveMessage: @file, campuran posisional, dan berkas hilang', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-cli-'));
   const file = path.join(dir, 'pesan.txt');
   fs.writeFileSync(file, 'halo dari berkas', 'utf8');
-  assert.equal(resolveMessage([`@${file}`]), 'halo dari berkas');
-  assert.equal(resolveMessage(['halo', 'dunia']), 'halo dunia');
-  assert.throws(() => resolveMessage(['@tidak-ada.txt']), UsageError);
+  assert.equal(await resolveMessage([`@${file}`]), 'halo dari berkas');
+  assert.equal(await resolveMessage(['halo', 'dunia']), 'halo dunia');
+  await assert.rejects(() => resolveMessage(['@tidak-ada.txt']), UsageError);
   assert.equal(typeof MAX_STDIN_BYTES, 'number');
 });
 
