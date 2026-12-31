@@ -1,5 +1,11 @@
 # RiverCLIAPI — `rp`
 
+[![Node.js](https://img.shields.io/badge/node-%E2%89%A518.17-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
+[![Version](https://img.shields.io/badge/version-2.4.0-orange)](CHANGELOG.md)
+[![OpenAI-compatible](https://img.shields.io/badge/API-OpenAI--compatible-412991)](README.md#4-gateway-openai-compatible)
+
 CLI dan API **Node.js** profesional untuk River Pilot di **Windows, Linux, dan macOS**.
 
 - Semua perintah CLI River Pilot yang ada di harness (`river-pilot cli … --json`) dibungkus jadi perintah `rp` yang rapi, plus API JavaScript yang permukaannya **sama persis dengan tool harness**.
@@ -14,17 +20,18 @@ Tanpa dependensi npm — cukup Node.js ≥ 18.17.
 ## 1. Pemasangan
 
 ```bash
-git clone <repo> RiverCLIAPI && cd RiverCLIAPI   # atau pakai folder ini langsung
+git clone https://github.com/superanomaly/River-Bridge.git RiverCLIAPI
+cd RiverCLIAPI
 node scripts/install.mjs                          # menambah bin/ ke PATH pengguna
 ```
 
-- **Windows** — menambahkan `C:\.data\PROJECT\RiverCLIAPI\bin` ke PATH *User* (lewat `[Environment]::SetEnvironmentVariable`), lalu `rp.cmd` bisa dipanggil dari terminal mana pun. Tutup dan buka lagi terminal.
+- **Windows** — menambahkan folder `bin` di dalam hasil clone (mis. `C:\path\ke\RiverCLIAPI\bin`) ke PATH *User* (lewat `[Environment]::SetEnvironmentVariable`), lalu `rp.cmd` bisa dipanggil dari terminal mana pun. Tutup dan buka lagi terminal.
 - **Linux / macOS** — membuat symlink `~/.local/bin/rp` dan memberi `chmod +x`. Pastikan `~/.local/bin` ada di `PATH`.
 
-Tanpa memasang apa pun:
+Tanpa memasang apa pun (dari folder clone):
 
 ```bash
-node C:\.data\PROJECT\RiverCLIAPI\bin\rp.js doctor
+node bin/rp.js doctor
 ```
 
 `rp` menemukan `river-pilot` secara otomatis: `RP_EXE` / `RIVER_PILOT_EXE` → config `exe` → `PATH` → lokasi pemasangan bawaan (Windows `%LOCALAPPDATA%\River Pilot`, Linux `~/.local/bin`, `/usr/local/bin`, `/opt/river-pilot`, …).
@@ -388,3 +395,9 @@ npm run doctor    # cek exe, config, daemon, Chief of Staff, model
 ```
 
 Kode sumber tidak memuat komentar; dokumentasi perilaku ada di README ini, `rp --help`, dan `docs/`.
+
+---
+
+## 7. Lisensi
+
+[MIT](LICENSE) © Superdev

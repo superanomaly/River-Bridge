@@ -45,7 +45,12 @@
     "cli",
     "api",
     "agents",
-    "openai-compatible"
+    "nodejs",
+    "gateway",
+    "llm",
+    "reasoning",
+    "openai-compatible",
+    "zero-dependencies"
   ],
   "author": "Superdev",
   "license": "MIT",
