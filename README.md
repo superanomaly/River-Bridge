@@ -4,7 +4,8 @@ CLI dan API **Node.js** profesional untuk River Pilot di **Windows, Linux, dan m
 
 - Semua perintah CLI River Pilot yang ada di harness (`river-pilot cli … --json`) dibungkus jadi perintah `rp` yang rapi, plus API JavaScript yang permukaannya **sama persis dengan tool harness**.
 - Bisa mengatur **reasoning / thinking effort** per thread, **tool call** (approve, cancel, kill), **thread**, **akun & provider**, dan **runtime** (daemon, host, target).
-- Termasuk **gateway OpenAI-compatible**: `POST /v1/chat/completions` dengan `Authorization: Bearer GATEWAY_API_KEY`.
+- Termasuk **gateway OpenAI-compatible**: `POST /v1/chat/completions`, `POST /v1/responses`, `POST /v1/completions`, `GET /v1/models`, `GET /v1/usage` — dengan `Authorization: Bearer GATEWAY_API_KEY`, function calling, `context_window`/`max_tokens`, reasoning `low|medium|high|max`, dan pencatatan token.
+- **Semua config dan state berada di dalam folder kerja** (`<folder proyek>/.rp/`), tidak menulis apa pun ke `%APPDATA%` atau `~/.config`.
 
 Tanpa dependensi npm — cukup Node.js ≥ 18.17.
 
@@ -40,12 +41,12 @@ rp [--json] [--no-color] [--exe PATH] [--config PATH] [--target NAMA] <perintah>
 |---|---|
 | Percakapan | `say <pesan>` · `last [-n N]` (alias `chief`) |
 | Thread | `threads [--warp W --status S --placement P --unread --needs-human]` · `show <id> [-m N]` · `new <pesan>` · `send <id> <pesan> [--steer --wait]` · `wait <id> <request>` · `stop <id>` · `move <id> [active\|backlog\|retired] [--warp W]` · `rename <id> <judul>` · `flag <id> <flag> [--off]` · `transcript <id> [--before N]` |
-| Model & reasoning | `models` · `model-route` · `model <id> [--model M] [--effort E]` · `effort <id> <level>` |
+| Model & reasoning | `models` · `model-route` · `model <id> [--model M] [--effort E] [--context-window N]` · `effort <id> <level>` |
 | Tool call | `approve-request <id> [--request R] [--deny]` · `cancel-tool <id> --call C` · `kill <id> [--with-tools]` |
 | Needs you | `needs` · `answer <id> [--question Q --text T --choose O … --skip --answers JSON]` · `approve <id> [--approval A] [--deny]` |
 | Runtime & akun | `status` · `runtime` · `daemon <status\|start\|stop\|…>` · `hosts` · `targets` · `target add\|remove` · `search <kata>` · `context <id>` · `history <id>` · `waiting <id>` · `board [--events N]` · `warps` |
 | Low level | `act <nama> k=v k:=json` · `workflow <op> [--thread T] k=v` · `backend <metode> k=v` · `call <json\|->` · `exec [--host H] [--stdin] -- <cmd>` · `raw <args…>` · `skill [--memory]` · `setup <dest>` |
-| Gateway | `serve [--port 8787] [--host 127.0.0.1] [--key K] [--thread T] [--cwd D] [--timeout N]` |
+| Gateway | `serve [--port 8787] [--host 127.0.0.1] [--key K] [--gen-key] [--thread T] [--cwd D] [--timeout N]` · `usage [--limit N] [--json]` |
 | Utilitas | `doctor` · `config [show\|path\|init]` · `key [show\|new\|set\|clear]` · `api` · `--help` · `--version` |
 
 Kode keluar sama persis dengan `river-pilot cli`: `0` selesai · `1` gagal · `2` thread butuh Anda · `3` masih jalan saat timeout · `64` pemakaian · `69` River Pilot tak terjangkau/tidak ditemukan · `70` ditolak. Dengan `--json`, `rp` mencetak JSON mentah dari River Pilot.
@@ -128,7 +129,7 @@ Tidak ada kunci dari River Pilot yang perlu Anda ambil: gateway memakai daemon R
 |---|---|
 | flag | `rp serve --key <kunci>` |
 | env | `GATEWAY_API_KEY=<kunci>` (alias `RP_GATEWAY_API_KEY`, atau `RP_CONFIG_GATEWAY_API_KEY`) |
-| config | `rp key new` → mengisi `gatewayApiKey` di `%APPDATA%\rp\config.json` (Linux: `~/.config/rp/config.json`) |
+| config | `rp key new` → mengisi `gatewayApiKey` di `<folder kerja>\.rp\config.json` |
 
 ```bash
 rp key new                          # buat kunci acak sk-rp-… dan simpan ke config rp
@@ -174,33 +175,69 @@ Jawaban berbentuk `chat.completion` OpenAI:
   "created": 1767000000,
   "model": "river/deepseek-ai/DeepSeek-V4.1-Flash-1214",
   "choices": [{"index": 0, "message": {"role": "assistant", "content": "…"}, "finish_reason": "stop"}],
-  "usage": {"prompt_tokens": 12, "completion_tokens": 34, "total_tokens": 46, "estimated": true},
-  "x_river_pilot": {"thread_id": "…", "outcome": "replied"}
+  "usage": {
+    "prompt_tokens": 12, "completion_tokens": 34, "total_tokens": 46,
+    "prompt_tokens_details": {"cached_tokens": 0},
+    "completion_tokens_details": {"reasoning_tokens": 8}, "estimated": true
+  },
+  "x_river_pilot": {"thread_id": "…", "outcome": "replied", "effort": "high", "usage_estimated": true}
 }
 ```
 
-Rute: `POST /v1/chat/completions` · `POST /v1/completions` · `GET /v1/models` · `GET /v1/threads` · `GET /health`.
+Rute: `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/completions` · `GET /v1/models` · `GET /v1/models/:id` · `GET /v1/usage` · `GET /v1/threads` · `GET /health`.
+
+### Dipakai harness lain (OpenCode, Cline, Continue, Codex, SDK OpenAI)
+
+Gateway bicara protokol OpenAI standar, jadi harness apa pun yang punya pengaturan *OpenAI-compatible / custom base URL* bisa memakainya:
+
+```
+Base URL : http://127.0.0.1:8787/v1
+API key  : <GATEWAY_API_KEY Anda>
+Model    : river/deepseek-ai/DeepSeek-V4.1-Flash-1214   (atau apa pun dari GET /v1/models)
+```
+
+- **OpenCode** (`opencode.json`): `"provider": {"rp": {"npm": "@ai-sdk/openai-compatible", "options": {"baseURL": "http://127.0.0.1:8787/v1", "apiKey": "…"}, "models": {"river/deepseek-ai/DeepSeek-V4.1-Flash-1214": {"name": "DeepSeek V4.1 via River"}}}}` lalu pilih model `rp/river/deepseek-ai/…`.
+- **Cline / Roo / Continue / SDK `openai`**: isi *Base URL* `http://127.0.0.1:8787/v1`, *API Key* = `GATEWAY_API_KEY`, *Model* = id dari `/v1/models`.
+- **Klien Responses API (Codex CLI, dsb.)**: arahkan ke `http://127.0.0.1:8787/v1` — `POST /v1/responses` didukung (string `input`, `instructions`, `tools`, `reasoning.effort`, `max_output_tokens`, `stream`).
+- Streaming: `stream: true` memakai SSE resmi (`chat.completion.chunk`, `[DONE]`; `stream_options.include_usage` menambah chunk `usage`; tool call dikirim sebagai `delta.tool_calls`).
+
+> Gateway bukan penerjemah tool: **tool milik klien** (mis. tool OpenCode) dieksekusi klien setelah gateway mengembalikan `tool_calls`; **tool milik River Pilot** (shell, baca/tulis berkas, dsb.) tetap dijalankan thread oleh River Pilot sendiri.
 
 ### Pemetaan ke harness River Pilot
 
 | Parameter OpenAI | Yang dilakukan |
 |---|---|
-| `messages` | pesan `system` digabung di depan pesan `user` terakhir, lalu dikirim ke thread River Pilot (`thread new` / `thread send`) dan ditunggu (`thread wait`) |
+| `messages` | `system` → instruksi depan; riwayat (`user`/`assistant`/`tool`) → bagian riwayat; pesan `user` terakhir + rantai tool sesudahnya di akhir prompt. Dikirim via `thread new` / `thread send` lalu `thread wait` |
 | `model` | model thread; `"rp"`/`"river-pilot"`/kosong → `gatewayModel` atau `defaultModel` |
-| `reasoning_effort` / `reasoning.effort` / `reasoning` (string) | → `--effort`: `none`/`off`/`disabled`/`minimal`/`low`→`low`, `medium`/`high`/`on`/`enabled`→`high`, `xhigh`/`max`→`max` |
-| `thinking` | `false` → effort `low` · `true` → `high` · `{type:"disabled"}` → `low` · `{type:"enabled", budget_tokens:N}` → `N<2048 low`, `<8192 high`, selain itu `max` · `{enabled:false}` → `low` |
-| `reasoning: { enabled: false }` | → effort `low` (tanpa `reasoning_effort`, `reasoning.enabled`/`budget_tokens` juga dipetakan seperti `thinking`) |
-| `stream: true` | SSE `chat.completion.chunk` + `[DONE]` (satu chunk konten; River Pilot menunggu balasan utuh) |
-| `user` | tiap pengguna punya thread sendiri, dipetakan di `~/.config/rp/gateway-threads.json` |
+| `reasoning_effort` / `reasoning.effort` / `rp.effort` | → `--effort`: `none`/`off`/`disabled`/`minimal`/`low`→`low`, `medium`/`med`/`moderate`→`medium`, `high`/`on`/`enabled`→`high`, `xhigh`/`max`→`max` |
+| `thinking` | `false` → `low` · `true` → `high` · `{type:"disabled"}` → `low` · `{type:"enabled", budget_tokens:N}` → `N<2048 low`, `<8192 medium`, `<32768 high`, selain itu `max` · `{enabled:false}` → `low` |
+| `reasoning: { enabled: false }` | → `low` (tanpa `reasoning_effort`, `reasoning.enabled`/`budget_tokens` dipetakan seperti `thinking`) |
+| (tidak diisi) | pakai `gatewayEffort`, lalu `defaultEffort` |
+| `max_tokens` / `max_completion_tokens` / `max_output_tokens` | batas token keluaran: model diberi tahu di prompt (`[Batas keluaran]`) dan balasan dipotong keras (±4 karakter/token); kena potong → `finish_reason: "length"` + `x_river_pilot.truncated: true` |
+| `context_window` / `contextWindow` / `max_context_tokens` | anggaran konteks: riwayat dipangkas agar muat, dan nilai diteruskan ke `set_model` thread (mis. `200000` atau `1000000`; nilai yang ditolak model → `400` dengan pesan aslinya) |
+| `tools` / `functions` (Chat) dan `tools` (Responses) | definisi fungsi masuk prompt; bila model membalas JSON `{"tool_calls":[…]}` gateway mengembalikan `message.tool_calls` OpenAI + `finish_reason: "tool_calls"` |
+| `tool_choice` / `function_call` | `none` → tools tidak ditawarkan · `required`/`any` → wajib panggil satu alat · `{name}` → wajib alat itu · `auto` → bebas |
+| `stream: true` | SSE `chat.completion.chunk` + `[DONE]`; `stream_options.include_usage` → chunk `usage` terakhir; tool call → `delta.tool_calls` |
+| `user` | kunci percakapan: satu thread per `user`, dipetakan di `.rp/gateway-threads.json` |
+| `conversation_id` / header `X-Conversation-Id` | kunci percakapan eksplisit (thread yang sama dipakai ulang) |
 | `X-RP-Thread` header / `thread_id` | kirim ke thread tertentu yang sudah ada |
-| `rp: { cwd, worktree, branch, flags, effort, model, thread, timeout }` | opsi tambahan harness untuk thread baru (`flags` = flag ekstensi thread) |
-| `tools` | dijalankan oleh harness thread itu sendiri (tool River Pilot); panggilan tool dari klien tidak dieksekusi gateway |
+| `rp: { cwd, worktree, branch, flags, effort, model, thread, timeout, contextWindow, max_tokens, conversation }` | opsi tambahan harness untuk thread baru (`flags` = flag ekstensi thread) |
 
-Perilaku thread:
+### Thread, konkurensi, dan paralelisme
 
-- Tanpa `user` dan tanpa `X-RP-Thread`, semua permintaan memakai satu thread bersama berjudul `gatewayThread` (bawaan `OpenAI Gateway`), dibuat otomatis saat permintaan pertama dan dipakai ulang sesudahnya (`thread send`).
-- Permintaan untuk thread yang sama diserialkan (antre) agar tidak bertabrakan.
-- `usage` adalah **perkiraan** (± 4 karakter per token) — River Pilot tidak melaporkan token.
+- **Bawaan `gatewayThreadMode: "per-request"`**: setiap permintaan yang tidak menyebut `user`/`conversation_id`/`X-RP-Thread` mendapat **thread River Pilot baru sendiri** (judul `OpenAI Gateway · <id-acak>`), jadi 5 permintaan bersamaan → 5 `thread_id` berbeda dan 5 `id` completion berbeda, semuanya dijalankan **paralel** di River Pilot. Thread baru dipindahkan ke `backlog` setelah membalas (`gatewayThreadPlacement`).
+- `per-user`: satu thread per `user`; `shared`: satu thread bersama berjudul `gatewayThread`.
+- Permintaan untuk **percakapan yang sama** (`user`, `conversation_id`, atau `X-RP-Thread` yang sama) diserialkan dengan kunci per percakapan; percakapan berbeda tidak saling menunggu.
+- Thread lama yang sudah dihapus diganti otomatis bila datang lewat peta `user`/`conversation_id`.
+
+### Pencatatan token
+
+- Setiap permintaan menulis satu baris JSON ke `.rp/usage.jsonl`: `at, request_id, kind, model, effort, thread_id, user, conversation_id, outcome, stream, finish_reason, prompt_tokens, completion_tokens, total_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms, tools, max_tokens, context_window`.
+- `GET /v1/usage` (perlu Bearer) dan `rp usage` merekap: total per `model`, per `user`, per `outcome`, plus token reasoning (dari item `reasoning` transkrip thread).
+- Angka token adalah **perkiraan** (±4 karakter/token) dan `cached_tokens` selalu `0` karena River Pilot tidak melaporkan pemakaian token/cache; `estimated: true` menandai itu. Set `usageLog: false` untuk mematikan pencatatan.
+
+### Timeout dan Needs you
+
 - Bila thread melewati timeout, gateway menjawab `finish_reason: "length"` dengan `x_river_pilot.outcome: "timeout"` dan thread tetap jalan; panggil lagi dengan `X-RP-Thread` yang sama untuk mengambil hasilnya nanti.
 - Bila thread berhenti untuk minta **izin tool call** atau **jawaban** (Needs you, kode keluar 2), gateway tidak error: jawaban berisi `x_river_pilot.outcome: "needs_you"` plus `question`/`approval`, dan `content` menjelaskan yang ditanyakan. Selesaikan dengan `rp approve <thread> --approval <id>` atau `rp answer <thread> …`, lalu kirim ulang dengan thread yang sama.
 
@@ -221,7 +258,17 @@ console.log(out.choices[0].message.content);
 
 ## 5. Konfigurasi
 
-Berkas: `~/.config/rp/config.json` (Linux/macOS) atau `%APPDATA%\rp\config.json` (Windows) — `rp config init`, `rp config show`, `rp config path`.
+Berkas: **di dalam folder kerja** — `<folder kerja>/.rp/config.json` (folder `.rp/` dibuat otomatis dan di-`.gitignore`). Tidak ada yang ditulis ke `%APPDATA%`, `~/.config`, atau folder lain di luar proyek. Isinya:
+
+| Berkas di `.rp/` | Isi |
+|---|---|
+| `config.json` | konfigurasi `rp` / gateway |
+| `gateway-threads.json` | peta percakapan gateway → thread River Pilot |
+| `usage.jsonl` | catatan pemakaian token tiap permintaan gateway |
+
+Bisa dipindah hanya bila Anda minta: `RP_CONFIG=<path>` atau `RP_STATE_DIR=<folder>` (mis. untuk tes).
+
+`rp config init`, `rp config show`, `rp config path`.
 
 | Kunci | Bawaan | Arti |
 |---|---|---|
@@ -233,12 +280,19 @@ Berkas: `~/.config/rp/config.json` (Linux/macOS) atau `%APPDATA%\rp\config.json`
 | `defaultModel` | `""` | model bawaan `rp new` / gateway |
 | `defaultEffort` | `""` | effort bawaan `rp new` / gateway |
 | `gatewayPort` / `gatewayHost` | `8787` / `127.0.0.1` | alamat `rp serve` |
-| `gatewayThread` | `"OpenAI Gateway"` | judul thread bersama gateway |
+| `gatewayThread` | `"OpenAI Gateway"` | judul dasar thread gateway |
+| `gatewayThreadMode` | `"per-request"` | `per-request` \| `per-user` \| `shared` |
+| `gatewayThreadPlacement` | `"backlog"` | placement thread baru setelah balasan (`""` = biarkan) |
 | `gatewayCwd` / `gatewayWorktree` / `gatewayFlags` | `""` / `false` / `[]` | opsi thread gateway |
 | `gatewayModel` | `""` | model bawaan gateway |
+| `gatewayEffort` | `""` | reasoning effort bawaan gateway (`low`/`medium`/`high`/`max`) |
+| `gatewayContextWindow` | `0` | context window bawaan thread gateway (0 = bawaan model) |
+| `gatewayMaxTokens` | `0` | batas token keluaran bawaan gateway (0 = tanpa batas) |
+| `gatewayTimeoutSecs` | `300` | batas tunggu balasan gateway |
 | `gatewayApiKey` | `""` | kunci Bearer gateway (diisi `rp key new`; kosong = tanpa auth) |
+| `usageLog` | `true` | catat token tiap permintaan ke `.rp/usage.jsonl` |
 
-Semua kunci bisa ditimpa lewat env: `RP_CONFIG_<KUNCI_UPPER_SNAKE>` (mis. `RP_CONFIG_GATEWAY_MODEL`), `RP_EXE`, `RP_CONFIG`, `RP_TARGET`, `GATEWAY_API_KEY`.
+Semua kunci bisa ditimpa lewat env: `RP_CONFIG_<KUNCI_UPPER_SNAKE>` (mis. `RP_CONFIG_GATEWAY_MODEL`), `RP_EXE`, `RP_CONFIG`, `RP_STATE_DIR`, `RP_TARGET`, `GATEWAY_API_KEY`.
 
 Tampilan: di konsol Windows lama (tanpa UTF-8) glyph otomatis diganti ASCII (`* o ~ x`, `-`, `...`); di Windows Terminal/VS Code/Linux/macOS tetap Unicode. Paksa dengan `RP_ASCII=1` atau `RP_ASCII=0`.
 
@@ -256,10 +310,11 @@ src/views.js     tampilan tabel/warna
 src/format.js    pemformatan murni (waktu, durasi, fields act)
 src/proc.js      eksekusi proses anak (timeout, stdin, lintas OS)
 scripts/install.mjs  pemasang PATH (Windows / Linux / macOS)
-tests/           node:test — rp.test.js (28) + gateway.test.js (16)
+tests/           node:test — rp.test.js + gateway.test.js
+.rp/             config.json, gateway-threads.json, usage.jsonl (state lokal, di-.gitignore)
 ```
 
 ```bash
-npm test        # node --test tests/rp.test.js tests/gateway.test.js → 44 lulus
+npm test        # node --test tests/rp.test.js tests/gateway.test.js
 npm run doctor  # cek exe, config, daemon, Chief of Staff, model
 ```

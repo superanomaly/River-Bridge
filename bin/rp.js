@@ -9,11 +9,11 @@ import path from 'node:path';
 
 import { RiverPilot, EXIT } from '../src/client.js';
 import { Harness, HARNESS_MAP } from '../src/harness.js';
-import { DEFAULT_CONFIG, configPath, loadConfig, saveDefaultConfig, setConfigValue, readRiverConfigSummary, riverConfigPath } from '../src/config.js';
+import { DEFAULT_CONFIG, configPath, statePath, loadConfig, saveDefaultConfig, setConfigValue, readRiverConfigSummary, riverConfigPath } from '../src/config.js';
 import { UsageError } from '../src/errors.js';
 import { createInk, clip, fmtRelative, fmtTime, pick, asText, toAscii, preferAscii } from '../src/format.js';
 import * as views from '../src/views.js';
-import { createGatewayServer } from '../src/gateway.js';
+import { createGatewayServer, UsageLog } from '../src/gateway.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = (() => {
@@ -94,7 +94,7 @@ OPSI GLOBAL
   --json            cetak JSON mentah dari River Pilot
   --no-color        matikan warna
   --exe <path>      path river-pilot (bawaan: deteksi otomatis)
-  --config <path>   berkas konfigurasi rp (bawaan ~/.config/rp/config.json)
+  --config <path>   berkas konfigurasi rp (bawaan: <folder kerja>/.rp/config.json)
   --target <nama>   pakai target ini dari ~/.config/river-pilot/cli.toml
   -h, --help        bantuan  ·  -v, --version  versi
 
@@ -117,7 +117,7 @@ THREAD
 MODEL, REASONING, TOOL CALL
   models                      daftar model + level effort (reasoning) yang diizinkan
   model-route                 rute model aktif (provider, endpoint, api, akun)
-  model <thread> [--model M] [--effort E]   atur model & reasoning effort
+  model <thread> [--model M] [--effort E] [--context-window N]   atur model, reasoning effort, context window
   effort <thread> <level>     atur reasoning effort saja
   approve-request <thread> [--request ID] [--deny]   izinkan/tolak permintaan tool call
   cancel-tool <thread> --call ID                     batalkan tool call
@@ -159,8 +159,9 @@ UTILITAS
   key set <kunci>             simpan kunci pilihan Anda  ·  key clear  hapus kunci
   api                         peta padanan tool harness → perintah rp → metode API
   serve [--port 8787] [--host 127.0.0.1] [--key K] [--gen-key] [--thread T] [--cwd D] [--timeout N]
-                              jalankan gateway OpenAI-compatible (/v1/chat/completions, /v1/models)
+                              jalankan gateway OpenAI-compatible (/v1/chat/completions, /v1/responses, /v1/models, /v1/usage)
                               auth: --key / GATEWAY_API_KEY / config gatewayApiKey; model default: gatewayModel
+  usage [--limit N] [--json]  catatan pemakaian token gateway (.rp/usage.jsonl) + ringkasan per model/user
 
 Kode keluar sama dengan CLI River Pilot: 0 selesai · 1 gagal · 2 butuh Anda · 3 masih jalan · 64 pemakaian · 69 tak terjangkau · 70 ditolak.
 `;
@@ -446,9 +447,9 @@ async function main() {
     }
 
     case 'model': {
-      const o = parseOpts(args, { flags: [], values: ['model', 'effort'] });
+      const o = parseOpts(args, { flags: [], values: ['model', 'effort', 'context-window'] });
       const thread = needThread(o._[0]);
-      const r = await h.setModel(thread, { model: o.model, effort: o.effort });
+      const r = await h.setModel(thread, { model: o.model, effort: o.effort, contextWindow: o['context-window'] });
       show(r, (json) => (typeof json === 'string' ? json : stringify(json)));
       return;
     }
@@ -850,6 +851,48 @@ async function main() {
     }
 
     // -------------------------------------------------------- utilitas -- //
+    case 'usage': {
+      const o = parseOpts(args, { flags: [], values: ['limit'] });
+      const log = new UsageLog(statePath('usage.jsonl'));
+      const rows = log.entries();
+      const summary = log.summary();
+      if (opts.json || o.json) {
+        out(JSON.stringify({ file: log.file, summary, entries: rows }, null, 2));
+        return;
+      }
+      if (!rows.length) {
+        out('Belum ada catatan pemakaian. Jalankan `rp serve` lalu kirim permintaan ke gateway.');
+        out(ink.paint(`berkas: ${log.file}`, 'gray'));
+        return;
+      }
+      const limit = Number(o.limit) > 0 ? Number(o.limit) : 15;
+      out(ink.paint('Ringkasan pemakaian token gateway (perkiraan ±4 karakter/token)', 'bold'));
+      out(`  berkas     ${log.file}`);
+      out(`  permintaan ${summary.requests}`);
+      out(`  input      ${summary.prompt_tokens} token   (cache: ${summary.cached_tokens})`);
+      out(`  output     ${summary.completion_tokens} token   (reasoning: ${summary.reasoning_tokens})`);
+      out(`  total      ${summary.total_tokens} token`);
+      out(`  rentang    ${summary.since ?? '-'}  →  ${summary.until ?? '-'}`);
+      const tableRows = [['MODEL', 'REQ', 'INPUT', 'OUTPUT', 'TOTAL']];
+      for (const [name, v] of Object.entries(summary.by_model)) tableRows.push([name, String(v.requests), String(v.prompt_tokens), String(v.completion_tokens), String(v.total_tokens)]);
+      out('');
+      out(views.table(tableRows, { ink }));
+      if (Object.keys(summary.by_user).length) {
+        const userRows = [['USER', 'REQ', 'TOTAL']];
+        for (const [name, v] of Object.entries(summary.by_user)) userRows.push([name, String(v.requests), String(v.total_tokens)]);
+        out('');
+        out(views.table(userRows, { ink }));
+      }
+      const recent = rows.slice(-limit);
+      out('');
+      out(ink.paint(`Catatan terakhir (${recent.length} dari ${rows.length})`, 'bold'));
+      for (const r of recent) {
+        const who = r.user ? ` user=${r.user}` : '';
+        out(`  ${r.at}  ${r.model}  ${r.prompt_tokens}+${r.completion_tokens}=${r.total_tokens} tok  ${r.outcome}${who}  thread=${String(r.thread_id ?? '').slice(0, 8)}`);
+      }
+      return;
+    }
+
     case 'doctor': {
       const report = await runDoctor(client, h, { ink, now });
       if (opts.json) {

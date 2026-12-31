@@ -276,3 +276,35 @@ test('format: toAscii dan preferAscii untuk konsol Windows lama', () => {
   assert.equal(fmt.preferAscii({ RP_ASCII: '1', WT_SESSION: '1' }, 'win32'), true);
   assert.equal(fmt.preferAscii({ RP_ASCII: '0' }, 'win32'), false);
 });
+
+test('semua config & state rp berada di dalam folder kerja (.rp)', async () => {
+  const { configPath, statePath, stateDir, PROJECT_ROOT } = await import('../src/config.js');
+  const path = await import('node:path');
+  assert.equal(stateDir({}), path.join(PROJECT_ROOT, '.rp'));
+  assert.equal(configPath({}), path.join(PROJECT_ROOT, '.rp', 'config.json'));
+  assert.equal(statePath('gateway-threads.json'), path.join(PROJECT_ROOT, '.rp', 'gateway-threads.json'));
+  assert.equal(statePath('usage.jsonl'), path.join(PROJECT_ROOT, '.rp', 'usage.jsonl'));
+  // tidak pernah keluar ke APPDATA / ~/.config
+  for (const platform of ['win32', 'linux', 'darwin']) {
+    assert.ok(configPath({}, platform).startsWith(PROJECT_ROOT), `configPath(${platform}) di luar folder kerja`);
+  }
+  assert.ok(!configPath({}, 'win32').toLowerCase().includes('appdata'));
+  assert.ok(!configPath({}, 'linux').includes('.config'));
+  // RP_CONFIG tetap bisa menimpa secara eksplisit
+  assert.equal(configPath({ RP_CONFIG: path.join(PROJECT_ROOT, 'x.json') }), path.join(PROJECT_ROOT, 'x.json'));
+});
+
+test('setModel meneruskan contextWindow sebagai angka typed-JSON', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.setModel('abc', { model: 'river/m', effort: 'medium', contextWindow: 200000 });
+  assert.deepEqual(lastArgs(), ['cli', 'act', 'set_model', 'id=abc', 'model=river/m', 'effort=medium', 'contextWindow:=200000', '--json']);
+});
+
+test('DEFAULT_CONFIG memuat pengaturan gateway baru di folder kerja', () => {
+  assert.equal(DEFAULT_CONFIG.gatewayThreadMode, 'per-request');
+  assert.equal(DEFAULT_CONFIG.gatewayThreadPlacement, 'backlog');
+  assert.equal(typeof DEFAULT_CONFIG.gatewayEffort, 'string');
+  assert.equal(DEFAULT_CONFIG.gatewayContextWindow, 0);
+  assert.equal(DEFAULT_CONFIG.gatewayMaxTokens, 0);
+  assert.equal(DEFAULT_CONFIG.usageLog, true);
+});

@@ -189,10 +189,11 @@ export class Harness {
     return this.backend('model_route');
   }
 
-  /** Atur model dan/atau reasoning effort sebuah thread (act set_model). */
-  async setModel(thread, { model, effort } = {}) {
+  /** Atur model, reasoning effort, dan/atau context window sebuah thread (act set_model). */
+  async setModel(thread, { model, effort, contextWindow } = {}) {
     let modelValue = model ? String(model) : '';
     let effortValue = effort ? String(effort) : '';
+    const hasWindow = contextWindow !== undefined && contextWindow !== null && contextWindow !== '' && Number(contextWindow) > 0;
     if (!modelValue || !effortValue) {
       // `act set_model` mewajibkan model dan effort sekaligus: ambil yang sekarang untuk yang tidak diisi.
       const current = await this.threadShow(thread, { messages: 0 });
@@ -205,6 +206,7 @@ export class Harness {
     }
     const fields = { id: String(thread), model: modelValue };
     if (effortValue) fields.effort = effortValue;
+    if (hasWindow) fields.contextWindow = Number(contextWindow);
     return this.act('set_model', fields);
   }
 
@@ -490,7 +492,7 @@ export const HARNESS_MAP = Object.freeze([
   // --- model & reasoning ---
   ['models', 'rp models', 'harness.models()'],
   ['model_route', 'rp model-route', 'harness.modelRoute()'],
-  ['set model/effort', 'rp model <thread> [--model M] [--effort E] | rp effort <thread> <level>', 'harness.setModel(thread, { model, effort })'],
+  ['set model/effort/window', 'rp model <thread> [--model M] [--effort E] [--context-window N] | rp effort <thread> <level>', 'harness.setModel(thread, { model, effort, contextWindow })'],
   // --- tool call ---
   ['approve tool (act)', 'rp approve-request <thread> [--request id] [--deny]', 'harness.approveRequest(thread, { request, allow })'],
   ['cancel_tool', 'rp cancel-tool <thread> --call <id>', 'harness.cancelTool(thread, call)'],

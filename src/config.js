@@ -3,6 +3,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Folder kerja proyek ini. SEMUA config, state, peta percakapan, dan catatan pemakaian
+// token disimpan di dalam folder ini (subfolder `.rp/`), bukan di APPDATA/~/.config.
+export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const DEFAULT_CONFIG = Object.freeze({
   exe: '',            // path river-pilot(.exe); kosong = deteksi otomatis
@@ -14,27 +19,40 @@ export const DEFAULT_CONFIG = Object.freeze({
   defaultEffort: '',  // effort/reasoning bawaan untuk `rp new` (low | high | max | ...)
   gatewayPort: 8787,       // port `rp serve` (gateway OpenAI-compatible)
   gatewayHost: '127.0.0.1', // antarmuka bind `rp serve`
-  gatewayThread: 'OpenAI Gateway', // judul thread bersama untuk percakapan gateway
+  gatewayThread: 'OpenAI Gateway', // judul dasar thread gateway
+  gatewayThreadMode: 'per-request', // per-request | per-user | shared — per-request: tiap permintaan thread sendiri (paralel)
+  gatewayThreadPlacement: 'backlog', // placement thread baru gateway setelah balasan ('' = biarkan di active)
   gatewayCwd: '',          // cwd thread gateway (kosong = bawaan host)
   gatewayWorktree: false,  // thread gateway di worktree baru
   gatewayFlags: [],        // flag ekstensi untuk thread gateway
   gatewayModel: '',        // model bawaan gateway (kosong = defaultModel)
+  gatewayEffort: '',       // reasoning effort bawaan gateway (kosong = bawaan harness); low|medium|high|max
+  gatewayContextWindow: 0, // context window bawaan untuk thread yang dibuat gateway (0 = bawaan River Pilot)
+  gatewayMaxTokens: 0,     // batas token output bawaan (0 = tanpa batas)
+  gatewayTimeoutSecs: 300, // batas tunggu balasan gateway
   gatewayApiKey: '',       // kunci Bearer gateway (kosong = tanpa auth; buat dengan `rp key new`)
+  usageLog: true,          // catat pemakaian token tiap request ke `.rp/usage.jsonl`
 });
 
 function homeDir(env) {
   return env.HOME || env.USERPROFILE || os.homedir();
 }
 
-/** Lokasi berkas konfigurasi rp (bisa ditimpa env RP_CONFIG). */
+/** Folder state milik proyek ini (config, peta thread gateway, catatan token). */
+export function stateDir(env = process.env) {
+  if (env.RP_STATE_DIR) return path.resolve(env.RP_STATE_DIR);
+  return path.join(PROJECT_ROOT, '.rp');
+}
+
+/** Lokasi berkas state di dalam folder kerja. */
+export function statePath(name, env = process.env) {
+  return path.join(stateDir(env), name);
+}
+
+/** Lokasi berkas konfigurasi rp — di dalam folder kerja (bisa ditimpa env RP_CONFIG). */
 export function configPath(env = process.env, platform = process.platform) {
   if (env.RP_CONFIG) return path.resolve(env.RP_CONFIG);
-  if (platform === 'win32') {
-    const base = env.APPDATA || path.join(homeDir(env), 'AppData', 'Roaming');
-    return path.join(base, 'rp', 'config.json');
-  }
-  const base = env.XDG_CONFIG_HOME || path.join(homeDir(env), '.config');
-  return path.join(base, 'rp', 'config.json');
+  return statePath('config.json', env);
 }
 
 /** Lokasi config.toml River Pilot sendiri (hanya dibaca untuk ringkasan akun). */
