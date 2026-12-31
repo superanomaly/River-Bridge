@@ -17,7 +17,7 @@ function invalid(message, param) {
 function parseEffort(body, rp) {
   const explicitRaw = rawEffort(body, rp);
   if (explicitRaw !== undefined && explicitRaw !== null && explicitRaw !== '' && mapEffort(explicitRaw) === null) {
-    throw invalid(`nilai reasoning_effort tidak dikenal: ${String(explicitRaw)}`, 'reasoning_effort');
+    throw invalid(`unknown reasoning_effort value: ${String(explicitRaw)}`, 'reasoning_effort');
   }
   return resolveEffort(body, rp);
 }
@@ -26,7 +26,7 @@ function readMaxTokens({ body, rp, settings }) {
   const raw = body.max_completion_tokens ?? body.max_tokens ?? body.max_output_tokens ?? rp.max_tokens ?? rp.maxOutputTokens ?? settings.defaultMaxTokens;
   const amount = Number(raw);
   if (raw !== undefined && raw !== null && raw !== 0 && (!Number.isFinite(amount) || amount < 0 || !Number.isInteger(amount))) {
-    throw invalid('max_tokens harus bilangan bulat >= 0', 'max_tokens');
+    throw invalid('max_tokens must be an integer >= 0', 'max_tokens');
   }
   return Number.isInteger(amount) && amount > 0 ? amount : 0;
 }
@@ -35,7 +35,7 @@ function readContextWindow({ body, rp }) {
   const raw = body.context_window ?? body.contextWindow ?? body.max_context_tokens ?? rp.contextWindow ?? rp.context_window;
   const amount = Number(raw);
   if (raw !== undefined && raw !== null && raw !== 0 && (!Number.isFinite(amount) || amount < 0 || !Number.isInteger(amount))) {
-    throw invalid('context_window harus bilangan bulat >= 0', 'context_window');
+    throw invalid('context_window must be an integer >= 0', 'context_window');
   }
   return Number.isInteger(amount) && amount > 0 ? amount : 0;
 }
@@ -44,11 +44,11 @@ function readTools(body, dialect) {
   let tools = normalizeTools(body);
   const toolChoice = normalizeToolChoice(body);
   if (TOOL_SCHEMA_REQUIRED_DIALECTS.has(dialect) && Array.isArray(body.tools) && body.tools.length && !tools.length) {
-    throw invalid('field "tools" tidak memuat definisi fungsi yang valid (butuh type:"function" + name/parameters)', 'tools');
+    throw invalid('field "tools" does not contain valid function definitions (requires type:"function" + name/parameters)', 'tools');
   }
   if (toolChoice === 'none') tools = [];
   if (toolChoice && typeof toolChoice === 'object' && toolChoice.name && !tools.some((tool) => tool.name === toolChoice.name)) {
-    throw invalid(`tool_choice menunjuk alat tidak dikenal: ${toolChoice.name}`, 'tool_choice');
+    throw invalid(`tool_choice references an unknown tool: ${toolChoice.name}`, 'tool_choice');
   }
   return { tools, toolChoice };
 }
@@ -59,15 +59,15 @@ function requiresToolCall(toolChoice) {
 
 function toolReminder(toolChoice) {
   const wanted = typeof toolChoice === 'object' ? toolChoice.name : null;
-  if (wanted) return `Panggil alat "${wanted}" sekarang. Balas HANYA dengan JSON satu baris: {"tool_calls":[{"name":"${wanted}","arguments":{...}}]}`;
-  return 'Anda wajib memanggil minimal satu alat sekarang. Balas HANYA dengan JSON satu baris: {"tool_calls":[{"name":"<nama>","arguments":{...}}]}';
+  if (wanted) return `Call the tool "${wanted}" now. Reply with ONLY a single line of JSON: {"tool_calls":[{"name":"${wanted}","arguments":{...}}]}`;
+  return 'You must call at least one tool now. Reply with ONLY a single line of JSON: {"tool_calls":[{"name":"<name>","arguments":{...}}]}';
 }
 
 export function needsYouText(question, approval) {
   const parts = [];
-  if (question) parts.push(`Thread River Pilot menunggu jawaban: ${question.question ?? question.title ?? JSON.stringify(question)}`);
+  if (question) parts.push(`River Pilot thread is waiting for an answer: ${question.question ?? question.title ?? JSON.stringify(question)}`);
   if (approval) parts.push(`Thread River Pilot meminta izin tool call: ${approval.title ?? approval.name ?? approval.tool ?? approval.request ?? JSON.stringify(approval)}`);
-  if (!parts.length) parts.push('Thread River Pilot membutuhkan keputusan Anda (Needs you).');
+  if (!parts.length) parts.push('River Pilot thread needs your decision (Needs you).');
   return parts.join('\n');
 }
 
@@ -91,7 +91,7 @@ export function createCompletionService({ settings, threads, conversation, route
     context.result = retry;
     const calls = parseToolCalls(retry.reply, tools.map((tool) => tool.name));
     if (!calls) {
-      throw httpError('model tidak memanggil alat yang diwajibkan tool_choice', {
+      throw httpError('model did not call the tool required by tool_choice', {
         statusCode: 422,
         kind: 'invalid_request',
         code: 'tool_call_required',
@@ -122,7 +122,7 @@ export function createCompletionService({ settings, threads, conversation, route
     const promptBudget = contextWindow > 0 ? Math.max(1, contextWindow - maxTokens) : 0;
     const budgetMessages = promptBudget > 0 ? trimMessages(messages, promptBudget) : messages;
     const prompt = buildPrompt(budgetMessages, { includeSystem: true, tools, toolChoice, maxOutputTokens: maxTokens });
-    if (!prompt.trim()) throw invalid('tidak ada pesan pengguna', 'messages');
+    if (!prompt.trim()) throw invalid('no user messages', 'messages');
 
     const threadHint = body.thread_id || body.thread || rp.thread || '';
     await threads.assertThreadAllowed(threadHint ? String(threadHint) : '');

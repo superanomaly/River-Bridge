@@ -38,7 +38,7 @@ export function createThreadService({ harness, settings, threadMap, warn = () =>
       wait: false,
     });
     if (!result.ok || !result.json?.threadId) {
-      throw httpError(result.stderr?.trim() || 'gagal membuat thread', { statusCode: 502, kind: 'upstream' });
+      throw httpError(result.stderr?.trim() || 'failed to create thread', { statusCode: 502, kind: 'upstream' });
     }
     return result.json;
   }
@@ -52,7 +52,7 @@ export function createThreadService({ harness, settings, threadMap, warn = () =>
       result = { ok: false, stderr: error?.message ?? '' };
     }
     if (!result.ok) {
-      const message = String(result.stderr?.trim() || result.json?.error || 'pengaturan thread ditolak model');
+      const message = String(result.stderr?.trim() || result.json?.error || 'thread settings rejected by the model');
       if ('contextWindow' in patch) throw httpError(message, { statusCode: 400, kind: 'invalid_request', param: 'context_window' });
       throw httpError(message, { statusCode: 502, kind: 'upstream' });
     }
@@ -64,7 +64,7 @@ export function createThreadService({ harness, settings, threadMap, warn = () =>
     try {
       await harness.act('set_placement', { id: threadId, placement: settings.placementAfter });
     } catch (error) {
-      warn(`gagal memindahkan thread ${threadId} ke ${settings.placementAfter}: ${error?.message ?? error}`);
+      warn(`failed to move thread ${threadId} to ${settings.placementAfter}: ${error?.message ?? error}`);
     }
   }
 
@@ -77,10 +77,10 @@ export function createThreadService({ harness, settings, threadMap, warn = () =>
       const list = await harness.threadList({});
       threads = Array.isArray(list?.json) ? list.json : [];
     } catch (error) {
-      warn(`threadList gagal saat memeriksa thread_id: ${error?.message ?? error}`);
+      warn(`threadList failed while checking thread_id: ${error?.message ?? error}`);
     }
     if (threads.some((thread) => thread && String(thread.id) === String(threadHint))) return;
-    throw httpError('thread_id tidak dikenali gateway; aktifkan gatewayAllowExternalThreads untuk mengizinkan thread di luar peta', {
+    throw httpError('thread_id is not recognized by the gateway; enable gatewayAllowExternalThreads to allow threads outside the map', {
       statusCode: 400,
       kind: 'invalid_request',
       param: 'thread_id',
@@ -101,7 +101,7 @@ export function createThreadService({ harness, settings, threadMap, warn = () =>
     const resolved = path.resolve(wanted);
     const ok = allowedCwdRoots().some((root) => resolved === root || resolved.startsWith(root + path.sep));
     if (!ok) {
-      throw httpError('rp.cwd tidak diizinkan (atur gatewayCwd / gatewayAllowedCwds)', {
+      throw httpError('rp.cwd is not allowed (set gatewayCwd / gatewayAllowedCwds)', {
         statusCode: 400,
         kind: 'invalid_request',
         param: 'rp.cwd',
@@ -113,7 +113,7 @@ export function createThreadService({ harness, settings, threadMap, warn = () =>
   function assertOverrides({ branch, worktree, flags }) {
     const used = Boolean(branch) || worktree !== undefined || (Array.isArray(flags) && flags.length);
     if (!used || settings.allowOverrides) return { branch, worktree, flags };
-    throw httpError('rp.branch / rp.worktree / rp.flags tidak diizinkan (aktifkan gatewayAllowOverrides)', {
+    throw httpError('rp.branch / rp.worktree / rp.flags are not allowed (enable gatewayAllowOverrides)', {
       statusCode: 400,
       kind: 'invalid_request',
       param: 'rp',

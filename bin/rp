@@ -1,5 +1,5 @@
 #!/bin/sh
-# rp — pembungkus POSIX agar folder bin ini bisa langsung masuk PATH (ikut symlink).
+# rp — POSIX wrapper so this bin folder can go straight on PATH (follows symlinks).
 self="$0"
 while [ -h "$self" ]; do
   link=$(readlink "$self")

@@ -38,7 +38,7 @@ function missingExecutableResult() {
     code: EXIT.UNREACHABLE,
     signal: null,
     stdout: '',
-    stderr: 'river-pilot.exe tidak ditemukan. Pasang River Pilot atau set RP_EXE / kunci "exe" di config.',
+    stderr: 'river-pilot.exe not found. Install River Pilot or set RP_EXE / the "exe" key in config.',
     json: null,
     ok: false,
     timedOut: false,

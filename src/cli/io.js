@@ -7,7 +7,7 @@ export const MAX_STDIN_BYTES = 1024 * 1024;
 export const CONTENT_COMMANDS = new Set(['say', 'last', 'chief', 'show', 'transcript', 'search', 'raw', 'exec', 'call', 'key', 'usage', 'config', 'api']);
 
 function stdinTooLarge(total, limit) {
-  return new UsageError(`stdin terlalu besar (${total} byte > ${limit} byte)`);
+  return new UsageError(`stdin too large (${total} bytes > ${limit} bytes)`);
 }
 
 function collectStdin(stream, limit) {
@@ -61,9 +61,9 @@ export async function resolveMessage(parts, { stdin = false } = {}) {
     try {
       stat = fs.statSync(file);
     } catch {
-      throw new UsageError(`berkas pesan tidak ditemukan: ${file}`);
+      throw new UsageError(`message file not found: ${file}`);
     }
-    if (stat.size > MAX_STDIN_BYTES) throw new UsageError(`berkas pesan terlalu besar (${stat.size} byte > ${MAX_STDIN_BYTES} byte): ${file}`);
+    if (stat.size > MAX_STDIN_BYTES) throw new UsageError(`message file is too large (${stat.size} bytes > ${MAX_STDIN_BYTES} bytes): ${file}`);
     return fs.readFileSync(file, 'utf8');
   }
   return parts.join(' ');

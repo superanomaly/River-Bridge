@@ -10,7 +10,7 @@ import { MAX_STDIN_BYTES, resolveMessage, stringify } from '../src/cli/io.js';
 import { COMMANDS } from '../src/cli/registry.js';
 import { UsageError } from '../src/errors.js';
 
-test('parseOpts: flag, nilai, alias, nilai berulang, dan terminator --', () => {
+test('parseOpts: flags, values, aliases, repeated values, and the -- terminator', () => {
   const o = parseOpts(['thread-1', '--flag', '--name', 'x', '-m', '3', '--tag', 'a', '--tag', 'b', '--', '--json', 'sisa'], {
     flags: ['flag'],
     values: ['name', 'messages', 'tag'],
@@ -29,11 +29,11 @@ test('parseOpts: flag, nilai, alias, nilai berulang, dan terminator --', () => {
   assert.throws(() => parseOpts(['-z'], { aliases: {} }), UsageError);
 });
 
-test('makeOptions: opsi global hanya dikenali sebelum -- dan --json milik perintah anak tidak dicuri', () => {
-  const { opts, rest } = makeOptions(['--json', '--exe=./rp', 'exec', '--', 'echo', '--json', 'halo']);
+test('makeOptions: global options are only recognized before -- and the --json flag of a child command is not stolen', () => {
+  const { opts, rest } = makeOptions(['--json', '--exe=./rp', 'exec', '--', 'echo', '--json', 'hello']);
   assert.equal(opts.json, true);
   assert.equal(opts.exe, './rp');
-  assert.deepEqual(rest, ['exec', '--', 'echo', '--json', 'halo']);
+  assert.deepEqual(rest, ['exec', '--', 'echo', '--json', 'hello']);
   const colored = makeOptions(['--no-color', '--target', 'hostA', 'status']);
   assert.equal(colored.opts.color, false);
   assert.equal(colored.opts.target, 'hostA');
@@ -41,19 +41,19 @@ test('makeOptions: opsi global hanya dikenali sebelum -- dan --json milik perint
   assert.throws(() => makeOptions(['--exe']), UsageError);
 });
 
-test('parseFields dan coerceConfigValue', () => {
-  assert.deepEqual(parseFields(['id=t1', 'count:=3', 'on:=true', 'flag', 'bad:={rusak']), {
+test('parseFields and coerceConfigValue', () => {
+  assert.deepEqual(parseFields(['id=t1', 'count:=3', 'on:=true', 'flag', 'bad:={broken']), {
     id: 't1',
     count: 3,
     on: true,
     flag: true,
-    bad: '{rusak',
+    bad: '{broken',
   });
   assert.equal(coerceConfigValue('true'), true);
   assert.equal(coerceConfigValue('false'), false);
   assert.equal(coerceConfigValue('null'), null);
   assert.equal(coerceConfigValue('42'), 42);
-  assert.equal(coerceConfigValue('teks'), 'teks');
+  assert.equal(coerceConfigValue('text'), 'text');
 });
 
 test('checkEffort, needThread, stringify', () => {
@@ -62,24 +62,24 @@ test('checkEffort, needThread, stringify', () => {
   assert.throws(() => checkEffort('bogus'), UsageError);
   assert.equal(needThread('abc'), 'abc');
   assert.throws(() => needThread(''), UsageError);
-  assert.equal(stringify('teks'), 'teks');
+  assert.equal(stringify('text'), 'text');
   assert.equal(stringify({ a: 1 }), '{"a":1}');
   assert.equal(stringify(null), '');
 });
 
-test('resolveMessage: @file, campuran posisional, dan berkas hilang', async () => {
+test('resolveMessage: @file, mixed positional arguments, and missing file', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-cli-'));
-  const file = path.join(dir, 'pesan.txt');
-  fs.writeFileSync(file, 'halo dari berkas', 'utf8');
-  assert.equal(await resolveMessage([`@${file}`]), 'halo dari berkas');
-  assert.equal(await resolveMessage(['halo', 'dunia']), 'halo dunia');
-  await assert.rejects(() => resolveMessage(['@tidak-ada.txt']), UsageError);
+  const file = path.join(dir, 'message.txt');
+  fs.writeFileSync(file, 'hello from file', 'utf8');
+  assert.equal(await resolveMessage([`@${file}`]), 'hello from file');
+  assert.equal(await resolveMessage(['hello', 'world']), 'hello world');
+  await assert.rejects(() => resolveMessage(['@does-not-exist.txt']), UsageError);
   assert.equal(typeof MAX_STDIN_BYTES, 'number');
 });
 
-test('registry CLI lengkap dan alias menunjuk handler yang sama', () => {
+test('CLI registry is complete and aliases point to the same handler', () => {
   for (const name of ['say', 'threads', 'show', 'new', 'send', 'serve', 'gateway', 'key', 'usage', 'doctor', 'config', 'api', 'exec', 'raw', 'act']) {
-    assert.equal(typeof COMMANDS[name], 'function', `perintah ${name}`);
+    assert.equal(typeof COMMANDS[name], 'function', `command ${name}`);
   }
   assert.equal(COMMANDS.gateway, COMMANDS.serve);
   assert.equal(COMMANDS.ls, COMMANDS.threads);
@@ -88,19 +88,19 @@ test('registry CLI lengkap dan alias menunjuk handler yang sama', () => {
   assert.ok(Object.keys(COMMANDS).length >= 50);
 });
 
-test('createCliContext: parsing argumen, keluaran, dan show() mode JSON', () => {
+test('createCliContext: argument parsing, output, and show() JSON mode', () => {
   const chunks = [];
   const stdout = { write: (text) => chunks.push(text), isTTY: false };
   const ctx = createCliContext({ argv: ['--json', 'threads', '--warp', 'Staff'], stdout, stderr: { write: () => {} }, env: {}, platform: 'linux' });
   assert.equal(ctx.command, 'threads');
   assert.deepEqual(ctx.args, ['--warp', 'Staff']);
   assert.equal(ctx.opts.json, true);
-  ctx.out('baris');
-  assert.equal(chunks.join(''), 'baris\n');
+  ctx.out('line');
+  assert.equal(chunks.join(''), 'line\n');
   chunks.length = 0;
-  ctx.show({ code: 0, ok: true, json: { thread: { id: 't1' } }, stdout: '{"thread":{"id":"t1"}}', stderr: '' }, () => 'tidak dipakai');
+  ctx.show({ code: 0, ok: true, json: { thread: { id: 't1' } }, stdout: '{"thread":{"id":"t1"}}', stderr: '' }, () => 'unused');
   assert.equal(chunks.join(''), '{"thread":{"id":"t1"}}\n');
   assert.equal(ctx.exitCode, 0);
-  ctx.show({ code: 3, ok: false, json: null, stdout: '', stderr: 'masih jalan\n' }, null);
+  ctx.show({ code: 3, ok: false, json: null, stdout: '', stderr: 'still running\n' }, null);
   assert.equal(ctx.exitCode, 3);
 });

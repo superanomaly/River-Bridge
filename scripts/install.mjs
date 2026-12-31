@@ -48,18 +48,18 @@ function installWindows() {
   const parts = cur.split(';').map((s) => s.trim()).filter(Boolean);
   const already = parts.some((p) => p.toLowerCase() === BIN.toLowerCase());
   if (already) {
-    log(`[ok] sudah ada di PATH (User): ${BIN}`);
+    log(`[ok] already in PATH (User): ${BIN}`);
     return 0;
   }
   const next = [...parts, BIN].join(';');
   try {
     writeWindowsUserPath(next);
-    log(`[ok] ditambahkan ke PATH (User): ${BIN}`);
-    log('  Tutup dan buka lagi terminal Anda, lalu jalankan: rp doctor');
+    log(`[ok] added to PATH (User): ${BIN}`);
+    log('  Close and reopen your terminal, then run: rp doctor');
     return 0;
   } catch (e) {
-    log(`[!] gagal menulis PATH User: ${e.message}`);
-    log(`  Tambahkan manual folder ini ke PATH: ${BIN}`);
+    log(`[!] failed to write User PATH: ${e.message}`);
+    log(`  Add this folder to PATH manually: ${BIN}`);
     return 1;
   }
 }
@@ -90,7 +90,7 @@ function installUnix() {
   } catch {
   }
   const backup = backupIfExists(link);
-  if (backup) log(`[i] cadangan berkas lama: ${backup}`);
+  if (backup) log(`[i] backup of old file: ${backup}`);
   try {
     if (fs.existsSync(link) || fs.lstatSync(link).isSymbolicLink?.()) fs.lstatSync(link).isSymbolicLink() ? fs.unlinkSync(link) : fs.rmSync(link, { force: true });
   } catch {
@@ -101,14 +101,14 @@ function installUnix() {
   } catch (e) {
     const wrapper = `#!/bin/sh\nexec node ${shellQuote(path.join(BIN, 'rp.js'))} "$@"\n`;
     fs.writeFileSync(link, wrapper, { mode: 0o755 });
-    log(`[ok] ditulis: ${link} (fallback tanpa symlink)`);
+    log(`[ok] written: ${link} (fallback without symlink)`);
   }
   const p = process.env.PATH ?? '';
   if (!p.split(path.delimiter).includes(target)) {
-    log(`! ${target} belum ada di PATH shell Anda. Tambahkan ke ~/.bashrc atau ~/.zshrc:`);
+    log(`! ${target} is not on your shell PATH yet. Add it to ~/.bashrc or ~/.zshrc:`);
     log('    export PATH="$HOME/.local/bin:$PATH"');
   }
-  log('  Tutup dan buka lagi terminal, lalu jalankan: rp doctor');
+  log('  Close and reopen your terminal, then run: rp doctor');
   return 0;
 }
 

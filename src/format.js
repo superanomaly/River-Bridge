@@ -128,10 +128,10 @@ export function fmtRelative(value, now = new Date()) {
   if (!date) return '-';
   const seconds = (now.getTime() - date.getTime()) / 1000;
   if (seconds < -RELATIVE_GRACE_SECS) return fmtTime(date, now);
-  if (seconds < RELATIVE_JUST_NOW_SECS) return 'baru saja';
-  if (seconds < SECONDS_PER_HOUR) return `${Math.floor(seconds / SECONDS_PER_MINUTE)} mnt lalu`;
-  if (seconds < SECONDS_PER_DAY) return `${Math.floor(seconds / SECONDS_PER_HOUR)} j lalu`;
-  if (seconds < SECONDS_PER_DAY * RELATIVE_DAYS_LIMIT) return `${Math.floor(seconds / SECONDS_PER_DAY)} h lalu`;
+  if (seconds < RELATIVE_JUST_NOW_SECS) return 'just now';
+  if (seconds < SECONDS_PER_HOUR) return `${Math.floor(seconds / SECONDS_PER_MINUTE)} min ago`;
+  if (seconds < SECONDS_PER_DAY) return `${Math.floor(seconds / SECONDS_PER_HOUR)} h ago`;
+  if (seconds < SECONDS_PER_DAY * RELATIVE_DAYS_LIMIT) return `${Math.floor(seconds / SECONDS_PER_DAY)} d ago`;
   return fmtTime(date, now);
 }
 

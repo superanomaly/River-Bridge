@@ -22,7 +22,7 @@ function newKey() {
 function activeKeyInfo(ctx, envKey) {
   const cfgFile = ctx.opts.config ? path.resolve(ctx.opts.config) : configPath();
   const cfgKey = String(ctx.config.gatewayApiKey ?? '');
-  const source = envKey ? 'env GATEWAY_API_KEY' : cfgKey ? `config ${cfgFile}` : 'tidak ada';
+  const source = envKey ? 'env GATEWAY_API_KEY' : cfgKey ? `config ${cfgFile}` : 'none';
   return { cfgFile, cfgKey, envKey, active: envKey || cfgKey, source };
 }
 
@@ -46,22 +46,22 @@ function keyCreate(ctx, o) {
     return;
   }
   ctx.out(o.reveal ? key : maskSecret(key));
-  ctx.out(ctx.ink.paint(`disimpan ke ${file}`, 'gray'));
-  if (!o.reveal) ctx.out(ctx.ink.paint('(pakai `rp key new --reveal` untuk melihat lengkap; atau lihat dengan `rp key show --reveal`)', 'gray'));
-  ctx.out('Pakai:  -H "Authorization: Bearer <kunci>"   (atau set GATEWAY_API_KEY=<kunci>)');
+  ctx.out(ctx.ink.paint(`saved to ${file}`, 'gray'));
+  if (!o.reveal) ctx.out(ctx.ink.paint('(use `rp key new --reveal` to see it in full; or view it with `rp key show --reveal`)', 'gray'));
+  ctx.out('Use:  -H "Authorization: Bearer <key>"   (or set GATEWAY_API_KEY=<key>)');
 }
 
 function keyClear(ctx, o, info) {
   const file = setConfigValue('gatewayApiKey', '', { file: ctx.opts.config });
-  ctx.out(ctx.opts.json || o.json ? JSON.stringify({ cleared: true, path: file }) : `kunci gateway dihapus dari ${file}`);
-  if (info.envKey) ctx.out(ctx.ink.paint('peringatan: GATEWAY_API_KEY di environment masih aktif', 'yellow'));
+  ctx.out(ctx.opts.json || o.json ? JSON.stringify({ cleared: true, path: file }) : `gateway key removed from ${file}`);
+  if (info.envKey) ctx.out(ctx.ink.paint('warning: GATEWAY_API_KEY is still active in the environment', 'yellow'));
 }
 
 function keySet(ctx, o) {
   const value = o._[1];
-  if (!value) throw new UsageError('pakai: rp key set <kunci>');
+  if (!value) throw new UsageError('usage: rp key set <key>');
   const file = setConfigValue('gatewayApiKey', String(value), { file: ctx.opts.config });
-  ctx.out(ctx.opts.json || o.json ? JSON.stringify({ path: file }) : `kunci gateway disimpan ke ${file}`);
+  ctx.out(ctx.opts.json || o.json ? JSON.stringify({ path: file }) : `gateway key saved to ${file}`);
 }
 
 function keyShow(ctx, o, info) {
@@ -70,16 +70,16 @@ function keyShow(ctx, o, info) {
     return;
   }
   if (!info.active) {
-    ctx.out('Belum ada kunci gateway.');
-    ctx.out('Buat dengan:  rp key new       (disimpan di config rp, dipakai `rp serve`)');
-    ctx.out('Atau set env:  GATEWAY_API_KEY=rahasia   (dipakai `rp serve` dan dicek saat request)');
-    ctx.out('`rp serve` menolak berjalan tanpa kunci; pakai --no-auth untuk loopback tanpa auth.');
+    ctx.out('No gateway key yet.');
+    ctx.out('Create one with:  rp key new       (stored in rp config, used by `rp serve`)');
+    ctx.out('Or set env:  GATEWAY_API_KEY=secret   (used by `rp serve` and checked on requests)');
+    ctx.out('`rp serve` refuses to run without a key; use --no-auth for unauthenticated loopback.');
     return;
   }
-  ctx.out(`kunci     ${o.reveal ? info.active : `${info.active.slice(0, 8)}…${info.active.slice(-4)}`}`);
-  if (!o.reveal) ctx.out(ctx.ink.paint('(pakai `rp key show --reveal` untuk melihat lengkap)', 'gray'));
+  ctx.out(`key       ${o.reveal ? info.active : `${info.active.slice(0, 8)}…${info.active.slice(-4)}`}`);
+  if (!o.reveal) ctx.out(ctx.ink.paint('(use `rp key show --reveal` to see it in full)', 'gray'));
   ctx.out(`sumber    ${info.source}`);
-  ctx.out(`berkas    ${info.cfgFile}`);
+  ctx.out(`file      ${info.cfgFile}`);
 }
 
 async function key(ctx) {
@@ -96,36 +96,36 @@ async function key(ctx) {
 function serveRefusal(apiKey, allowNoAuth, host) {
   if (!apiKey && !allowNoAuth) {
     return [
-      'rp: gateway menolak berjalan tanpa kunci API.',
-      '  Buat kunci:  rp key new       (atau set GATEWAY_API_KEY, atau --key K, atau --gen-key)',
-      '  Untuk pengembangan lokal tanpa auth: tambahkan --no-auth (loopback saja).',
+      'rp: gateway refuses to run without an API key.',
+      '  Create a key:  rp key new       (or set GATEWAY_API_KEY, or --key K, or --gen-key)',
+      '  For local development without auth: add --no-auth (loopback only).',
     ];
   }
   if (!apiKey && allowNoAuth && !isLoopbackHost(host)) {
-    return [`rp: --no-auth hanya boleh untuk loopback, bukan ${host}.`];
+    return [`rp: --no-auth is only allowed for loopback, not ${host}.`];
   }
   return null;
 }
 
 function serveBanner({ host, port, gatewayConfig, apiKey, keyInfo }) {
-  const model = gatewayConfig.gatewayModel || gatewayConfig.defaultModel || '(bawaan River Pilot)';
+  const model = gatewayConfig.gatewayModel || gatewayConfig.defaultModel || '(River Pilot default)';
   const lines = [
-    'Gateway OpenAI-compatible berjalan:',
+    'OpenAI-compatible gateway running:',
     `  http://${host}:${port}/v1`,
     `  model          ${model}`,
     `  thread         ${gatewayConfig.gatewayThread}`,
-    `  auth           ${apiKey ? `Bearer aktif (${keyInfo || 'kunci'})` : 'TANPA auth (--no-auth, loopback saja)'}`,
+    `  auth           ${apiKey ? `Bearer active (${keyInfo || 'key'})` : 'NO auth (--no-auth, loopback only)'}`,
   ];
-  if (!isLoopbackHost(host)) lines.push('  peringatan     bind ke non-loopback; perlakukan kunci seperti rahasia jaringan');
+  if (!isLoopbackHost(host)) lines.push('  warning        bound to non-loopback; treat the key like a network secret');
   lines.push(
     '',
-    'Contoh:',
+    'Example:',
     `  curl http://${host}:${port}/v1/chat/completions \\`,
     '    -H "Authorization: Bearer $GATEWAY_API_KEY" \\',
     '    -H "Content-Type: application/json" \\',
-    `    --data '{"model": "${gatewayConfig.gatewayModel || gatewayConfig.defaultModel || 'MODEL'}", "messages": [{"role": "user", "content": "Halo!"}]}'`,
+    `    --data '{"model": "${gatewayConfig.gatewayModel || gatewayConfig.defaultModel || 'MODEL'}", "messages": [{"role": "user", "content": "Hello!"}]}'`,
     '',
-    'Tekan Ctrl-C untuk berhenti.',
+    'Press Ctrl-C to stop.',
   );
   return lines.join('\n');
 }
@@ -140,7 +140,7 @@ async function serve(ctx) {
   if (o['gen-key'] && !apiKey) {
     apiKey = newKey();
     setConfigValue('gatewayApiKey', apiKey, { file: ctx.opts.config });
-    keyInfo = `baru, disimpan ke ${cfgFile}`;
+    keyInfo = `new, saved to ${cfgFile}`;
   } else if (apiKey) {
     const fromEnv = ctx.env.GATEWAY_API_KEY || ctx.env.RP_GATEWAY_API_KEY;
     keyInfo = o.key ? '--key' : fromEnv ? 'env GATEWAY_API_KEY' : `config ${cfgFile}`;

@@ -1,82 +1,71 @@
 import { VERSION } from './version.js';
-
-export const HELP = `rp ${VERSION} — CLI & API River Pilot untuk Windows, Linux, macOS
-
-Pakai: rp [opsi global] <perintah> [argumen...]
-
-OPSI GLOBAL
-  --json            cetak JSON mentah dari River Pilot
-  --no-color        matikan warna
-  --exe <path>      path river-pilot (bawaan: deteksi otomatis)
-  --config <path>   berkas konfigurasi rp (bawaan: <folder kerja>/.rp/config.json)
-  --target <nama>   pakai target ini dari ~/.config/river-pilot/cli.toml
-  -h, --help        bantuan  ·  -v, --version  versi
-
-PERCAKAPAN (Chief of Staff)
-  say <pesan>                 kirim ke Chief of Staff, tunggu balasan (--no-wait, --timeout N, --thread T, --key K)
-  last [-n N]                 pesan terakhir Chief of Staff (alias: chief)
-
-THREAD
-  threads                     daftar thread (--warp W --status S --placement P --unread --needs-human)  (alias: ls)
-  show <thread> [-m N]        detail + pesan terakhir
-  new <pesan|-> [--stdin | @file]  thread baru (--title --cwd --model --effort --worktree --branch --host --key --flag --wait)
-  send <thread> <pesan|-> [--stdin | @file]  kirim pesan (--steer --wait --key)
-  wait <thread> <request>     tunggu balasan request (--timeout N)
-  stop <thread>               hentikan turn yang berjalan
+export const HELP = `rp ${VERSION} — CLI & API for River Pilot on Windows, Linux, macOS
+Usage: rp [global options] <command> [arguments...]
+GLOBAL OPTIONS
+  --json            print raw JSON from River Pilot
+  --no-color        disable colors
+  --exe <path>      path to river-pilot (default: auto-detect)
+  --config <path>   rp configuration file (default: <working folder>/.rp/config.json)
+  --target <name>   use this target from ~/.config/river-pilot/cli.toml
+  -h, --help        help  ·  -v, --version  version
+CONVERSATION (Chief of Staff)
+  say <message>               send to Chief of Staff and wait for a reply (--no-wait, --timeout N, --thread T, --key K)
+  last [-n N]                 last messages from Chief of Staff (alias: chief)
+THREADS
+  threads                     list threads (--warp W --status S --placement P --unread --needs-human)  (alias: ls)
+  show <thread> [-m N]        details + last messages
+  new <message|-> [--stdin | @file]  new thread (--title --cwd --model --effort --worktree --branch --host --key --flag --wait)
+  send <thread> <message|-> [--stdin | @file]  send a message (--steer --wait --key)
+  wait <thread> <request>     wait for a request reply (--timeout N)
+  stop <thread>               stop the running turn
   move <thread> [active|backlog|retired] [--warp W]
-  rename <thread> <judul>
+  rename <thread> <title>
   flag <thread> <flag> [--off]
   transcript <thread> [--before N] [--limit N]
-
-MODEL, REASONING, TOOL CALL
-  models                      daftar model + level effort (reasoning) yang diizinkan
-  model-route                 rute model aktif (provider, endpoint, api, akun)
-  model <thread> [--model M] [--effort E] [--context-window N]   atur model, reasoning effort, context window
-  effort <thread> <level>     atur reasoning effort saja
-  approve-request <thread> [--request ID] [--deny]   izinkan/tolak permintaan tool call
-  cancel-tool <thread> --call ID                     batalkan tool call
-  kill <thread> [--with-tools]                       hentikan thread (+ tool-nya)
-
-KEPUTUSAN MANUSIA (Needs you)
-  needs                       yang menunggu Anda
+MODELS, REASONING, TOOL CALLS
+  models                      list models + allowed effort (reasoning) levels
+  model-route                 active model route (provider, endpoint, api, account)
+  model <thread> [--model M] [--effort E] [--context-window N]   set model, reasoning effort, context window
+  effort <thread> <level>     set reasoning effort only
+  approve-request <thread> [--request ID] [--deny]   allow/deny a tool call request
+  cancel-tool <thread> --call ID                     cancel a tool call
+  kill <thread> [--with-tools]                       stop a thread (+ its tools)
+HUMAN DECISIONS (Needs you)
+  needs                       items waiting for you
   answer <thread> [--question ID] [--text T] [--choose O ...] [--skip] [--answers JSON]
   approve <thread> [--approval ID] [--deny]
-
-RUNTIME & AKUN
-  status                      ringkasan runtime (daemon + host + thread + chief)
-  runtime                     daemon status + host + model + akun
-  daemon <status|...>         teruskan ke \`river-pilot daemon\`
-  hosts                       host sendiri + host tertaut
-  targets                     target cli.toml yang dikonfigurasi
-  target <add|remove> ...     kelola target
-  search <kata>               cari transkrip semua thread
-  context <thread>            skill & dokumen yang dimuat thread
-  history <thread>            jumlah pesan transkrip
-  waiting <thread>            antrean & permintaan tertunda
+RUNTIME & ACCOUNTS
+  status                      runtime summary (daemon + hosts + threads + chief)
+  runtime                     daemon status + hosts + models + accounts
+  daemon <status|...>         forward to \`river-pilot daemon\`
+  hosts                       own hosts + linked hosts
+  targets                     configured cli.toml targets
+  target <add|remove> ...     manage targets
+  search <query>              search transcripts of all threads
+  context <thread>            skills & documents loaded by the thread
+  history <thread>            transcript message count
+  waiting <thread>            queue & pending requests
   board [--events N] [--limit N]   Status Board
-  warps                       daftar warp + jumlah thread
-
-LANTAI RENDAH (sama persis dengan harness)
-  act <nama> k=v k:=json ...   act apa pun yang dilakukan jendela
-  workflow <op> [--thread T] k=v ...  operasi workflow
-  backend <metode> k=v ...     metode backend apa pun
-  call <json|->                panggilan sesi mentah (transcript_page, ...)
-  exec [--host H] [--stdin] -- <perintah...>   jalankan perintah di host
-  raw <args...>                teruskan langsung ke \`river-pilot cli\`
-  skill [--memory]             cetak skill panduan CLI  ·  setup <dest>  skrip pemasangan remote
-
-UTILITAS
-  doctor                      cek exe, config, daemon, Chief of Staff, model
-  config [show|path|init|set|unset]   kelola konfigurasi rp (show: rahasia disensor; --reveal untuk lengkap)
-  key [show] [--reveal]       lihat kunci API gateway (sumber: env GATEWAY_API_KEY atau config gatewayApiKey)
-  key new [--reveal]          buat kunci acak sk-rp-… dan simpan ke config rp (ditampilkan tersensor)
-  key set <kunci>             simpan kunci pilihan Anda  ·  key clear  hapus kunci
-  api                         peta padanan tool harness → perintah rp → metode API
+  warps                       list warps + thread counts
+LOW LEVEL (identical to the harness)
+  act <name> k=v k:=json ...   any act the window performs
+  workflow <op> [--thread T] k=v ...  workflow operation
+  backend <method> k=v ...     any backend method
+  call <json|->                raw session call (transcript_page, ...)
+  exec [--host H] [--stdin] -- <command...>   run a command on a host
+  raw <args...>                forward directly to \`river-pilot cli\`
+  skill [--memory]             print the CLI guide skill  ·  setup <dest>  remote install script
+UTILITIES
+  doctor                      check exe, config, daemon, Chief of Staff, models
+  config [show|path|init|set|unset]   manage rp configuration (show: secrets masked; --reveal for full values)
+  key [show] [--reveal]       show the gateway API key (source: GATEWAY_API_KEY env or gatewayApiKey config)
+  key new [--reveal]          generate a random sk-rp-… key and save it to rp config (shown masked)
+  key set <key>               store a key of your choice  ·  key clear  remove the key
+  api                         mapping table: harness tool → rp command → API method
   serve [--port 8787] [--host 127.0.0.1] [--key K] [--gen-key] [--no-auth] [--thread T] [--cwd D] [--timeout N]
-                              jalankan gateway OpenAI-compatible (/v1/chat/completions, /v1/completions, /v1/responses, /v1/models,
-                              /v1/threads, /v1/usage, /health). Kunci wajib (config gatewayApiKey / GATEWAY_API_KEY / --key / --gen-key);
-                              --no-auth eksplisit hanya untuk loopback; --host non-loopback tanpa kunci ditolak.
-  usage [--limit N] [--json]  catatan pemakaian token gateway (.rp/usage.jsonl) + ringkasan per model/user
-
-Kode keluar sama dengan CLI River Pilot: 0 selesai · 1 gagal · 2 butuh Anda · 3 masih jalan · 64 pemakaian · 69 tak terjangkau · 70 ditolak.
+                              run the OpenAI-compatible gateway (/v1/chat/completions, /v1/completions, /v1/responses, /v1/models,
+                              /v1/threads, /v1/usage, /health). Key required (gatewayApiKey config / GATEWAY_API_KEY / --key / --gen-key);
+                              --no-auth is only allowed explicitly for loopback; non-loopback --host without a key is rejected.
+  usage [--limit N] [--json]  gateway token usage log (.rp/usage.jsonl) + summary per model/user
+Exit codes match the River Pilot CLI: 0 done · 1 failed · 2 needs you · 3 still running · 64 usage · 69 unreachable · 70 rejected.
 `;

@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-      - name: Lint (sintaks, gaya, komentar, batas modul, impor melingkar)
+      - name: Lint (syntax, style, comments, module boundaries, circular imports)
         run: npm run lint
       - name: Format check
         run: npm run format:check

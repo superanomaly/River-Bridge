@@ -8,27 +8,27 @@ const DAEMON_TIMEOUT_SECS = 60;
 
 function renderStatus({ daemon, threads, warps, models }, ink) {
   const lines = [];
-  lines.push(daemon.json ? views.renderDaemonStatus(daemon.json, { ink }) : ink.paint('daemon tidak terjangkau', 'red'));
+  lines.push(daemon.json ? views.renderDaemonStatus(daemon.json, { ink }) : ink.paint('daemon unreachable', 'red'));
   if (Array.isArray(threads.json)) {
     const count = (status) => threads.json.filter((thread) => thread.status === status).length;
     const failed = count('failed');
-    lines.push(`  thread    ${threads.json.length} total · ${count('running')} jalan · ${count('idle')} idle${failed ? ` · ${failed} gagal` : ''}`);
+    lines.push(`  thread    ${threads.json.length} total · ${count('running')} running · ${count('idle')} idle${failed ? ` · ${failed} failed` : ''}`);
   }
   if (Array.isArray(warps.json) && warps.json.length) {
-    lines.push(`  warp      ${warps.json.map((warp) => `${warp.name} (${warp.counts?.running ?? 0} jalan, ${warp.counts?.idle ?? 0} idle)`).join(' · ')}`);
+    lines.push(`  warp      ${warps.json.map((warp) => `${warp.name} (${warp.counts?.running ?? 0} running, ${warp.counts?.idle ?? 0} idle)`).join(' · ')}`);
   }
   const chief = threads.json?.find((thread) => thread.title === 'Chief of Staff');
   if (chief) lines.push(`  chief     ${chief.title} · ${chief.status} · ${String(chief.id).slice(0, 8)}`);
   if (Array.isArray(models.json?.models)) {
     const active = models.json.models.find((model) => model.id === chief?.model)?.id ?? chief?.model ?? '-';
-    lines.push(`  model     ${models.json.models.length} tersedia · aktif ${active}`);
+    lines.push(`  model     ${models.json.models.length} available · active ${active}`);
   }
   if (daemon.json?.executable) lines.push(`  exe       ${daemon.json.executable}`);
   return lines.join('\n');
 }
 
 function renderAccounts(riverCfg, ink) {
-  if (!riverCfg) return [ink.paint(`config River Pilot tidak ditemukan (${riverConfigPath()})`, 'yellow')];
+  if (!riverCfg) return [ink.paint(`River Pilot config not found (${riverConfigPath()})`, 'yellow')];
   const lines = [ink.paint('AKUN', 'bold', 'gray'), `  config    ${riverCfg.path}`];
   if (riverCfg.signIns.length) lines.push(`  sign in   ${riverCfg.signIns.join(', ')}`);
   if (riverCfg.providers.length) lines.push(`  provider  ${riverCfg.providers.map((provider) => `${provider.id}${provider.api ? ` (${provider.api})` : ''}`).join(', ')}`);
@@ -54,7 +54,7 @@ async function runtime(ctx) {
     ctx.exitCode = daemon.ok ? EXIT.OK : daemon.code;
     return;
   }
-  const lines = [daemon.json ? views.renderDaemonStatus(daemon.json, { ink: ctx.ink }) : ctx.ink.paint('daemon tidak terjangkau', 'red')];
+  const lines = [daemon.json ? views.renderDaemonStatus(daemon.json, { ink: ctx.ink }) : ctx.ink.paint('daemon unreachable', 'red')];
   if (hosts.json) lines.push('', views.renderHosts(hosts.json, { ink: ctx.ink }));
   if (route.json) lines.push('', views.renderModelRoute(route.json, { ink: ctx.ink }));
   lines.push('', ...renderAccounts(riverCfg, ctx.ink));
@@ -62,7 +62,7 @@ async function runtime(ctx) {
 }
 
 async function daemon(ctx) {
-  if (!ctx.args.length) throw new UsageError('pakai: rp daemon <status|start|stop|run|hosts ...>');
+  if (!ctx.args.length) throw new UsageError('usage: rp daemon <status|start|stop|run|hosts ...>');
   const result = await ctx.client.daemon(ctx.args, { timeoutSecs: DAEMON_TIMEOUT_SECS });
   if (ctx.opts.json) {
     ctx.out(JSON.stringify(result.json ?? result.stdout, null, 2));
@@ -83,7 +83,7 @@ async function hosts(ctx) {
 async function targets(ctx) {
   const result = await ctx.h.targets();
   ctx.show(result, (json) => {
-    if (Array.isArray(json) && json.length === 0) return ctx.ink.paint('(belum ada target; memakai daemon di mesin ini)', 'gray');
+    if (Array.isArray(json) && json.length === 0) return ctx.ink.paint('(no targets yet; using the daemon on this machine)', 'gray');
     return stringify(json);
   });
 }
@@ -92,13 +92,13 @@ async function target(ctx) {
   const sub = ctx.args[0];
   if (sub === 'add') {
     const o = parseOpts(ctx.args.slice(1), { flags: [], values: ['ssh', 'socket'] });
-    const result = await ctx.h.addTarget(needThread(o._[0], 'nama'), { ssh: o.ssh, socket: o.socket });
+    const result = await ctx.h.addTarget(needThread(o._[0], 'name'), { ssh: o.ssh, socket: o.socket });
     ctx.show(result, (json) => (typeof json === 'string' ? json : stringify(json)));
     return;
   }
   if (sub === 'remove') {
     const o = parseOpts(ctx.args.slice(1), { flags: [], values: [] });
-    const result = await ctx.h.removeTarget(needThread(o._[0], 'nama'));
+    const result = await ctx.h.removeTarget(needThread(o._[0], 'name'));
     ctx.show(result, (json) => (typeof json === 'string' ? json : stringify(json)));
     return;
   }
@@ -108,7 +108,7 @@ async function target(ctx) {
 
 async function search(ctx) {
   const query = ctx.args.join(' ');
-  if (!query) throw new UsageError('kata kunci wajib diisi');
+  if (!query) throw new UsageError('search query is required');
   const result = await ctx.h.search(query);
   ctx.show(result, (json) => views.renderSearch(json, { ink: ctx.ink }));
 }

@@ -102,16 +102,16 @@ export function validateValue(key, value) {
   const rule = CONFIG_SCHEMA[key];
   if (!rule) return { ok: true, value };
   if (rule.type === 'string') {
-    if (typeof value !== 'string') return { ok: false, reason: 'harus string' };
-    if (rule.oneOf && !rule.oneOf.includes(value)) return { ok: false, reason: `harus salah satu dari: ${rule.oneOf.join(', ')}` };
+    if (typeof value !== 'string') return { ok: false, reason: 'must be a string' };
+    if (rule.oneOf && !rule.oneOf.includes(value)) return { ok: false, reason: `must be one of: ${rule.oneOf.join(', ')}` };
     return { ok: true, value };
   }
   if (rule.type === 'number') {
     const amount = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
-    if (typeof amount !== 'number' || !Number.isFinite(amount)) return { ok: false, reason: 'harus angka' };
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) return { ok: false, reason: 'must be a number' };
     const integer = Math.trunc(amount);
-    if (rule.min !== undefined && integer < rule.min) return { ok: false, reason: `minimal ${rule.min}` };
-    if (rule.max !== undefined && integer > rule.max) return { ok: false, reason: `maksimal ${rule.max}` };
+    if (rule.min !== undefined && integer < rule.min) return { ok: false, reason: `minimum ${rule.min}` };
+    if (rule.max !== undefined && integer > rule.max) return { ok: false, reason: `maximum ${rule.max}` };
     return { ok: true, value: integer };
   }
   if (rule.type === 'boolean') {
@@ -120,11 +120,11 @@ export function validateValue(key, value) {
       if (/^(1|true|yes|on)$/i.test(value)) return { ok: true, value: true };
       if (/^(0|false|no|off)$/i.test(value)) return { ok: true, value: false };
     }
-    return { ok: false, reason: 'harus boolean (true/false)' };
+    return { ok: false, reason: 'must be a boolean (true/false)' };
   }
   if (rule.type === 'stringArray') {
     if (Array.isArray(value) && value.every((item) => typeof item === 'string')) return { ok: true, value };
-    return { ok: false, reason: 'harus array string' };
+    return { ok: false, reason: 'must be an array of strings' };
   }
   return { ok: true, value };
 }
@@ -137,10 +137,10 @@ export function validateConfig(data, { base = DEFAULT_CONFIG } = {}) {
     if (!(key in data)) continue;
     const result = validateValue(key, data[key]);
     if (result.ok) config[key] = result.value;
-    else warnings.push(`config.${key}: ${result.reason} (memakai bawaan)`);
+    else warnings.push(`config.${key}: ${result.reason} (using default)`);
   }
   for (const key of Object.keys(data)) {
-    if (!(key in DEFAULT_CONFIG)) warnings.push(`config.${key}: kunci tidak dikenal (diabaikan)`);
+    if (!(key in DEFAULT_CONFIG)) warnings.push(`config.${key}: unknown key (ignored)`);
   }
   return { config, warnings };
 }
@@ -151,13 +151,13 @@ function readConfigData(file, warnings) {
     raw = fs.readFileSync(file, 'utf8');
   } catch (error) {
     if (error?.code === 'ENOENT') return { exists: false, data: null };
-    warnings.push(`${file} tidak bisa dibaca (${error.message}); memakai bawaan`);
+    warnings.push(`${file} cannot be read (${error.message}); using defaults`);
     return { exists: false, data: null };
   }
   try {
     return { exists: true, data: JSON.parse(raw) };
   } catch (error) {
-    warnings.push(`${file} bukan JSON valid (${error.message}); memakai bawaan`);
+    warnings.push(`${file} is not valid JSON (${error.message}); using defaults`);
     return { exists: true, data: null };
   }
 }
@@ -174,7 +174,7 @@ export function loadConfig(env = process.env, _platform = process.platform, over
     if (env[envKey] === undefined) continue;
     const checked = validateValue(key, coerceEnvValue(env[envKey], DEFAULT_CONFIG[key]));
     if (checked.ok) config[key] = checked.value;
-    else warnings.push(`${envKey}: ${checked.reason} (diabaikan)`);
+    else warnings.push(`${envKey}: ${checked.reason} (ignored)`);
   }
   if (env.RP_EXE) config.exe = env.RP_EXE;
   return { config, path: file, exists, warning: warnings.length ? warnings.join('; ') : null, warnings };
@@ -224,9 +224,9 @@ export function readConfigFile({ env = process.env, platform = process.platform,
   try {
     data = JSON.parse(raw);
   } catch (error) {
-    throw new Error(`${target} bukan JSON valid: ${error.message}`);
+    throw new Error(`${target} is not valid JSON: ${error.message}`);
   }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${target} harus berupa objek JSON`);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${target} must be a JSON object`);
   return { data, path: target };
 }
 

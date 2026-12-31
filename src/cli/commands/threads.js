@@ -7,11 +7,11 @@ const PLACEMENTS = Object.freeze(['active', 'backlog', 'retired']);
 
 function placementOf(value, { required = false } = {}) {
   if (!value) {
-    if (required) throw new UsageError('placement wajib diisi: active, backlog, atau retired');
+    if (required) throw new UsageError('placement is required: active, backlog, or retired');
     return undefined;
   }
   if (!PLACEMENTS.includes(value)) {
-    throw new UsageError(`placement harus active, backlog, atau retired (diberi: ${value})`);
+    throw new UsageError(`placement must be active, backlog, or retired (got: ${value})`);
   }
   return value;
 }
@@ -39,7 +39,7 @@ async function create(ctx) {
     values: ['title', 'cwd', 'model', 'effort', 'branch', 'host', 'key', 'flag', 'timeout'],
   });
   const message = await resolveMessage(o._, { stdin: o.stdin });
-  if (!message) throw new UsageError('pesan wajib diisi: rp new "kerjakan ..."');
+  if (!message) throw new UsageError('message is required: rp new "do ..."');
   const result = await ctx.h.create(message, {
     cwd: o.cwd,
     title: o.title,
@@ -60,7 +60,7 @@ async function send(ctx) {
   const o = parseOpts(ctx.args, { flags: ['steer', 'wait', 'stdin'], values: ['key', 'timeout'] });
   const thread = needThread(o._[0]);
   const message = await resolveMessage(o._.slice(1), { stdin: o.stdin });
-  if (!message) throw new UsageError('pesan wajib diisi: rp send <thread> "pesan"');
+  if (!message) throw new UsageError('message is required: rp send <thread> "message"');
   const result = await ctx.h.send(thread, message, { steer: o.steer, wait: o.wait, key: o.key, timeoutSecs: o.timeout });
   ctx.show(result, (json) => (typeof json === 'string' ? json : stringify(json)));
 }
@@ -89,7 +89,7 @@ async function rename(ctx) {
   const o = parseOpts(ctx.args, { flags: [], values: [] });
   const thread = needThread(o._[0]);
   const title = o._.slice(1).join(' ');
-  if (!title) throw new UsageError('judul wajib diisi');
+  if (!title) throw new UsageError('title is required');
   ctx.show(await ctx.h.rename(thread, title), null);
 }
 

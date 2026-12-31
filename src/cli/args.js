@@ -32,18 +32,18 @@ export function parseOpts(tokens, { flags = [], values = [], aliases = {} } = {}
       }
       if (values.includes(name)) {
         if (value === undefined) value = tokens[++i];
-        if (value === undefined) throw new UsageError(`opsi --${name} butuh nilai`);
+        if (value === undefined) throw new UsageError(`option --${name} requires a value`);
         out[name] = name in out ? [].concat(out[name], value) : value;
         continue;
       }
-      throw new UsageError(`opsi tidak dikenal: --${name}`);
+      throw new UsageError(`unknown option: --${name}`);
     }
     if (token.startsWith('-') && token.length > 1 && !/^-\d/.test(token)) {
       const short = token.slice(1);
       const mapped = aliases[short];
       if (mapped && values.includes(mapped)) {
         const value = tokens[++i];
-        if (value === undefined) throw new UsageError(`opsi -${short} butuh nilai`);
+        if (value === undefined) throw new UsageError(`option -${short} requires a value`);
         out[mapped] = value;
         continue;
       }
@@ -51,7 +51,7 @@ export function parseOpts(tokens, { flags = [], values = [], aliases = {} } = {}
         out[mapped] = true;
         continue;
       }
-      throw new UsageError(`opsi tidak dikenal: -${short}`);
+      throw new UsageError(`unknown option: -${short}`);
     }
     out._.push(token);
   }
@@ -77,7 +77,7 @@ export function makeOptions(argv = []) {
     if (name) {
       if (token === name) {
         const value = argv[++i];
-        if (value === undefined) throw new UsageError(`${name} butuh nilai`);
+        if (value === undefined) throw new UsageError(`${name} requires a value`);
         opts[name.slice(2)] = value;
       } else {
         opts[name.slice(2)] = token.slice(token.indexOf('=') + 1);
@@ -125,11 +125,11 @@ export function coerceConfigValue(raw) {
 export function checkEffort(effort) {
   if (effort === undefined || effort === null || effort === '') return undefined;
   const value = String(effort).toLowerCase();
-  if (!EFFORT_VALUES.includes(value)) throw new UsageError(`effort harus salah satu dari: ${EFFORT_VALUES.join(', ')} (diberi: ${effort})`);
+  if (!EFFORT_VALUES.includes(value)) throw new UsageError(`effort must be one of: ${EFFORT_VALUES.join(', ')} (got: ${effort})`);
   return value;
 }
 
 export function needThread(value, what = 'thread') {
-  if (!value) throw new UsageError(`${what} wajib diisi`);
+  if (!value) throw new UsageError(`${what} is required`);
   return String(value);
 }

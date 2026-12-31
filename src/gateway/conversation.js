@@ -7,7 +7,7 @@ const BUSY_MIN_MS = 1000;
 const ID_BYTES = 3;
 
 function busyError(threadId) {
-  return httpError(`thread ${threadId} masih berjalan sejak permintaan sebelumnya; coba lagi nanti`, {
+  return httpError(`thread ${threadId} is still running from a previous request; try again later`, {
     statusCode: 409,
     kind: 'invalid_request',
     code: 'thread_busy',
@@ -17,7 +17,7 @@ function busyError(threadId) {
 }
 
 function timeoutError({ threadId, requestId, limit }) {
-  return httpError(`thread ${threadId} belum selesai dalam ${limit} detik; thread masih berjalan di River Pilot`, {
+  return httpError(`thread ${threadId} did not finish within ${limit} seconds; thread is still running in River Pilot`, {
     statusCode: 504,
     kind: 'timeout',
     code: 'gateway_timeout',
@@ -38,7 +38,7 @@ export function createConversationService({ harness, settings, threadMap, thread
         .map((item) => String(item.text ?? ''))
         .join('\n');
     } catch (error) {
-      warn(`transcript reasoning gagal untuk thread ${threadId}: ${error?.message ?? error}`);
+      warn(`reasoning transcript failed for thread ${threadId}: ${error?.message ?? error}`);
       return '';
     }
   }
@@ -96,7 +96,7 @@ export function createConversationService({ harness, settings, threadMap, thread
         data,
       };
     }
-    if (!waited.ok) throw httpError(waited.stderr?.trim() || 'thread gagal', { statusCode: 502, kind: 'upstream' });
+    if (!waited.ok) throw httpError(waited.stderr?.trim() || 'thread failed', { statusCode: 502, kind: 'upstream' });
     return { outcome: data.outcome ?? 'replied', threadId, requestId, reply: String(data.reply ?? ''), waited, data };
   }
 
@@ -151,7 +151,7 @@ export function createConversationService({ harness, settings, threadMap, thread
           requestId = sent.json.requestId;
         } else {
           if (threadHint) {
-            const message = sent.stderr?.trim() || `thread ${threadId} tidak bisa dikirimi pesan`;
+            const message = sent.stderr?.trim() || `cannot send a message to thread ${threadId}`;
             throw httpError(message, { statusCode: 502, kind: 'upstream' });
           }
           if (key) threadMap.remove(key);

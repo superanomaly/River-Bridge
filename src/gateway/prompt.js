@@ -59,16 +59,16 @@ export function normalizeToolChoice(body = {}) {
 }
 
 function toolSection(tools, toolChoice) {
-  const lines = ['[Alat (tools) yang tersedia milik klien]', 'Klien menyediakan fungsi berikut, dengan parameter JSON Schema:'];
+  const lines = ['[Client-provided tools]', 'The client provides the following functions, with JSON Schema parameters:'];
   for (const tool of tools) {
     lines.push(`- ${tool.name}${tool.description ? `: ${tool.description}` : ''}`);
     lines.push(`  parameters: ${JSON.stringify(tool.parameters)}`);
   }
-  lines.push('Aturan: bila perlu memanggil alat, balas HANYA dengan JSON satu baris tanpa teks lain:');
-  lines.push('{"tool_calls":[{"name":"<nama>","arguments":{...}}]}');
-  lines.push('Bila tidak perlu memanggil alat, balas dengan teks biasa.');
-  if (toolChoice === 'required') lines.push('Anda WAJIB memanggil minimal satu alat pada balasan ini.');
-  if (toolChoice && typeof toolChoice === 'object' && toolChoice.name) lines.push(`Panggil alat "${toolChoice.name}" pada balasan ini.`);
+  lines.push('Rules: if you need to call a tool, reply with ONLY a single line of JSON and no other text:');
+  lines.push('{"tool_calls":[{"name":"<name>","arguments":{...}}]}');
+  lines.push('If you do not need to call a tool, reply with plain text.');
+  if (toolChoice === 'required') lines.push('You MUST call at least one tool in this reply.');
+  if (toolChoice && typeof toolChoice === 'object' && toolChoice.name) lines.push(`Call the tool "${toolChoice.name}" in this reply.`);
   return lines.join('\n');
 }
 
@@ -84,14 +84,14 @@ function renderMessage(message) {
     const calls = Array.isArray(message.tool_calls) ? message.tool_calls : message.function_call ? [{ function: message.function_call }] : [];
     if (calls.length) {
       const described = calls.map(renderAssistantCall).join(', ');
-      return `Asisten (memanggil alat): ${described}${text ? `\n${text}` : ''}`;
+      return `Assistant (tool call): ${described}${text ? `\n${text}` : ''}`;
     }
-    return `Asisten: ${text}`;
+    return `Assistant: ${text}`;
   }
   if (message.role === 'tool' || message.role === 'function') {
-    return `[Hasil alat ${message.name ?? message.tool_call_id ?? ''}]\n${text}`;
+    return `[Tool result ${message.name ?? message.tool_call_id ?? ''}]\n${text}`;
   }
-  return `Pengguna: ${text}`;
+  return `User: ${text}`;
 }
 
 function lastUserIndex(conversation) {
@@ -108,15 +108,15 @@ export function buildPrompt(messages = [], { includeSystem = true, tools = [], t
   const history = lastIndex > 0 ? conversation.slice(0, lastIndex) : [];
   const tail = lastIndex >= 0 ? conversation.slice(lastIndex) : conversation.slice(-1);
   const current = tail.length && tail[0].role === 'user'
-    ? `[Pesan pengguna]\n${contentText(tail[0].content)}${tail.length > 1 ? `\n\n${tail.slice(1).map(renderMessage).join('\n\n')}` : ''}`
+    ? `[User message]\n${contentText(tail[0].content)}${tail.length > 1 ? `\n\n${tail.slice(1).map(renderMessage).join('\n\n')}` : ''}`
     : tail.map(renderMessage).join('\n\n');
 
   const parts = [];
-  if (includeSystem && system.length) parts.push(`[Instruksi sistem dari klien]\n${system.join('\n\n')}`);
+  if (includeSystem && system.length) parts.push(`[System instructions from the client]\n${system.join('\n\n')}`);
   if (tools.length) parts.push(toolSection(tools, toolChoice));
-  if (Number(maxOutputTokens) > 0) parts.push(`[Batas keluaran]\nJawab maksimal ${Number(maxOutputTokens)} token.`);
+  if (Number(maxOutputTokens) > 0) parts.push(`[Output limit]\nReply with at most ${Number(maxOutputTokens)} tokens.`);
   if (history.length) parts.push(`[Riwayat percakapan]\n${history.map(renderMessage).join('\n\n')}`);
-  if (!parts.length) return current.replace(/^\[Pesan pengguna\]\n/, '');
+  if (!parts.length) return current.replace(/^\[User message\]\n/, '');
   return `${parts.join('\n\n')}\n\n${current}`;
 }
 

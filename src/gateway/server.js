@@ -26,7 +26,7 @@ export function createGatewayServer({
   clock = () => Date.now(),
 } = {}) {
   if (!apiKey && !allowNoAuth) {
-    throw Object.assign(new Error('kunci API wajib diisi (atur gatewayApiKey / GATEWAY_API_KEY) atau jalankan dengan allowNoAuth eksplisit'), {
+    throw Object.assign(new Error('API key is required (set gatewayApiKey / GATEWAY_API_KEY) or run with allowNoAuth explicitly'), {
       code: 'api_key_required',
     });
   }

@@ -20,7 +20,7 @@ async function main() {
     return EXIT.OK;
   }
   const handler = COMMANDS[ctx.command];
-  if (!handler) throw new UsageError(`perintah tidak dikenal: ${ctx.command}`);
+  if (!handler) throw new UsageError(`unknown command: ${ctx.command}`);
   await handler(ctx);
   return ctx.exitCode;
 }
@@ -32,7 +32,7 @@ main()
   .catch((error) => {
     if (error instanceof UsageError) {
       process.stderr.write(`rp: ${error.message}\n`);
-      process.stderr.write('Jalankan `rp --help` untuk daftar perintah.\n');
+      process.stderr.write('Run `rp --help` for the list of commands.\n');
       process.exitCode = EXIT.USAGE;
       return;
     }

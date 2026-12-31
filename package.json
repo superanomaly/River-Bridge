@@ -1,7 +1,7 @@
 {
   "name": "river-cli-api",
   "version": "2.4.0",
-  "description": "rp — CLI dan API Node.js profesional untuk River Pilot: thread, akun, runtime, reasoning/effort, dan kontrol tool call, dengan permukaan API yang sama persis dengan harness, plus gateway OpenAI-compatible.",
+  "description": "rp — professional Node.js CLI & API for River Pilot: threads, accounts, runtime, reasoning/effort, and tool-call control, with an API surface identical to the harness, plus an OpenAI-compatible gateway.",
   "type": "module",
   "main": "src/index.js",
   "exports": {

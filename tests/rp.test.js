@@ -17,14 +17,14 @@ function makeHarness(stdout = '{}', { code = 0, stderr = '' } = {}) {
   return { harness, client, calls, lastArgs: () => calls[calls.length - 1].args };
 }
 
-test('client memakai exe yang diberikan dan menambahkan --json', async () => {
+test('client uses the given exe and appends --json', async () => {
   const { harness, calls } = makeHarness('[]');
   await harness.threadList({});
   assert.equal(calls[0].exe, '/fake/river-pilot');
   assert.deepEqual(calls[0].args, ['cli', 'thread', 'list', '--json']);
 });
 
-test('threadList meneruskan filter sebagai flag', async () => {
+test('threadList forwards filters as flags', async () => {
   const { harness, lastArgs } = makeHarness('[]');
   await harness.threadList({ warp: 'Staff', status: 'running', placement: 'active', unread: true, needsHuman: true });
   assert.deepEqual(lastArgs(), [
@@ -32,29 +32,29 @@ test('threadList meneruskan filter sebagai flag', async () => {
   ]);
 });
 
-test('create meneruskan model, effort, worktree, branch, key, wait; prompt lewat stdin (T-2)', async () => {
+test('create forwards model, effort, worktree, branch, key, wait; prompt via stdin (T-2)', async () => {
   const { harness, calls, lastArgs } = makeHarness('{}');
-  await harness.create('kerjakan X', { model: 'river/m', effort: 'high', worktree: true, branch: 'feat/x', key: 'k1', wait: true, timeoutSecs: 120, title: 'T' });
+  await harness.create('do X', { model: 'river/m', effort: 'high', worktree: true, branch: 'feat/x', key: 'k1', wait: true, timeoutSecs: 120, title: 'T' });
   assert.deepEqual(lastArgs(), [
     'cli', 'thread', 'new', '-', '--title', 'T', '--model', 'river/m', '--effort', 'high', '--worktree', '--branch', 'feat/x', '--key', 'k1', '--wait', '--timeout', '120', '--json',
   ]);
-  assert.equal(calls[calls.length - 1].opts.input, 'kerjakan X', 'prompt dikirim lewat stdin, bukan argv');
+  assert.equal(calls[calls.length - 1].opts.input, 'do X', 'prompt is sent via stdin, not argv');
 });
 
-test('send dengan steer, key, dan wait; prompt lewat stdin (T-2)', async () => {
+test('send with steer, key, and wait; prompt via stdin (T-2)', async () => {
   const { harness, calls, lastArgs } = makeHarness('{}');
-  await harness.send('abc', 'halo', { steer: true, key: 'k', wait: true, timeoutSecs: 30 });
+  await harness.send('abc', 'hello', { steer: true, key: 'k', wait: true, timeoutSecs: 30 });
   assert.deepEqual(lastArgs(), ['cli', 'thread', 'send', 'abc', '-', '--steer', '--key', 'k', '--wait', '--timeout', '30', '--json']);
-  assert.equal(calls[calls.length - 1].opts.input, 'halo');
+  assert.equal(calls[calls.length - 1].opts.input, 'hello');
 });
 
-test('wait meneruskan timeout', async () => {
+test('wait forwards timeout', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.wait('abc', 'req1', { timeoutSecs: 45 });
   assert.deepEqual(lastArgs(), ['cli', 'thread', 'wait', 'abc', 'req1', '--timeout', '45', '--json']);
 });
 
-test('setModel dengan effort saja mengambil model saat ini lewat thread show', async () => {
+test('setModel with effort only reads the current model via thread show', async () => {
   const calls = [];
   const runner = async (exe, args) => {
     calls.push(args);
@@ -71,19 +71,19 @@ test('setModel dengan effort saja mengambil model saat ini lewat thread show', a
   assert.deepEqual(calls[1], ['cli', 'act', 'set_model', 'id=abc', 'model=river/m', 'effort=max', '--json']);
 });
 
-test('setModel memakai act set_model dengan effort', async () => {
+test('setModel uses act set_model with effort', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.setModel('abc', { model: 'river/kimi', effort: 'max' });
   assert.deepEqual(lastArgs(), ['cli', 'act', 'set_model', 'id=abc', 'model=river/kimi', 'effort=max', '--json']);
 });
 
-test('approveRequest memakai act approve dengan allow boolean JSON', async () => {
+test('approveRequest uses act approve with a JSON boolean allow', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.approveRequest('abc', { request: 'req9', allow: false });
   assert.deepEqual(lastArgs(), ['cli', 'act', 'approve', 'id=abc', 'allow:=false', 'request=req9', '--json']);
 });
 
-test('cancelTool dan killThread dengan withTools', async () => {
+test('cancelTool and killThread with withTools', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.cancelTool('abc', 'call1');
   assert.deepEqual(lastArgs(), ['cli', 'act', 'cancel_tool', 'id=abc', 'call=call1', '--json']);
@@ -93,7 +93,7 @@ test('cancelTool dan killThread dengan withTools', async () => {
   assert.deepEqual(lastArgs(), ['cli', 'act', 'kill_thread', 'id=abc', '--json']);
 });
 
-test('approveRequest tanpa request mengambil id dari waiting <thread>', async () => {
+test('approveRequest without a request takes the id from waiting <thread>', async () => {
   const calls = [];
   const runner = async (exe, args) => {
     calls.push(args);
@@ -115,34 +115,34 @@ test('approveRequest tanpa request mengambil id dari waiting <thread>', async ()
   const h2 = new Harness(new RiverPilot({ exe: '/fake/river-pilot', config: { ...DEFAULT_CONFIG }, runner: runner2 }));
   const res = await h2.approveRequest('t1');
   assert.equal(res.code, EXIT.USAGE);
-  assert.match(res.stderr, /tidak ada permintaan tool call tertunda/);
+  assert.match(res.stderr, /no pending tool call requests/);
   assert.equal(actCalls, 0);
 });
 
-test('answer dengan pilihan, teks, atau answers JSON', async () => {
+test('answer with choices, text, or answers JSON', async () => {
   const { harness, lastArgs } = makeHarness('{}');
-  await harness.answer('abc', { question: 'q1', text: 'ya', choose: ['Adopt', 'Lanjut'] });
-  assert.deepEqual(lastArgs(), ['cli', 'answer', 'abc', '--question', 'q1', '--text', 'ya', '--choose', 'Adopt', '--choose', 'Lanjut', '--json']);
+  await harness.answer('abc', { question: 'q1', text: 'yes', choose: ['Adopt', 'Continue'] });
+  assert.deepEqual(lastArgs(), ['cli', 'answer', 'abc', '--question', 'q1', '--text', 'yes', '--choose', 'Adopt', '--choose', 'Continue', '--json']);
   await harness.answer('abc', { answers: { q1: { selected: ['Adopt'], text: '' } } });
   assert.equal(lastArgs()[3], '--answers');
   assert.ok(lastArgs()[4].startsWith('{"q1"'));
 });
 
-test('approvePending dengan deny', async () => {
+test('approvePending with deny', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.approvePending('abc', { approval: 'a1', deny: true });
   assert.deepEqual(lastArgs(), ['cli', 'approve', 'abc', '--approval', 'a1', '--deny', '--json']);
 });
 
-test('chiefSay menambahkan --wait dan timeout', async () => {
+test('chiefSay appends --wait and timeout', async () => {
   const { harness, lastArgs } = makeHarness('{}');
-  await harness.chiefSay('halo', { wait: true, timeoutSecs: 90 });
-  assert.deepEqual(lastArgs(), ['cli', 'chief', 'halo', '--wait', '--timeout', '90', '--json']);
-  await harness.chiefSay('halo', { wait: false });
-  assert.deepEqual(lastArgs(), ['cli', 'chief', 'halo', '--json']);
+  await harness.chiefSay('hello', { wait: true, timeoutSecs: 90 });
+  assert.deepEqual(lastArgs(), ['cli', 'chief', 'hello', '--wait', '--timeout', '90', '--json']);
+  await harness.chiefSay('hello', { wait: false });
+  assert.deepEqual(lastArgs(), ['cli', 'chief', 'hello', '--json']);
 });
 
-test('readThread view transcript memakai call via stdin JSON', async () => {
+test('readThread transcript view uses call via stdin JSON', async () => {
   const { harness, calls } = makeHarness('{}');
   await harness.readThread({ id: 'abc', view: 'transcript', before: 42 });
   const args = calls[0].args;
@@ -151,7 +151,7 @@ test('readThread view transcript memakai call via stdin JSON', async () => {
   assert.deepEqual(JSON.parse(calls[0].opts.input), { request: 'transcript_page', threadId: 'abc', before: 42 });
 });
 
-test('readThread view state memakai backend state; records memakai thread show', async () => {
+test('readThread state view uses backend state; records uses thread show', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.readThread({ id: 'abc', view: 'state' });
   assert.deepEqual(lastArgs(), ['cli', 'backend', 'state', '--json']);
@@ -159,7 +159,7 @@ test('readThread view state memakai backend state; records memakai thread show',
   assert.deepEqual(lastArgs(), ['cli', 'thread', 'show', 'abc', '--messages', '5', '--json']);
 });
 
-test('models, modelRoute, context, history, waiting memakai backend', async () => {
+test('models, modelRoute, context, history, waiting use backend', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.models();
   assert.deepEqual(lastArgs(), ['cli', 'backend', 'models', '--json']);
@@ -173,19 +173,19 @@ test('models, modelRoute, context, history, waiting memakai backend', async () =
   assert.deepEqual(lastArgs(), ['cli', 'backend', 'waiting', 'threadId=abc', '--json']);
 });
 
-test('workflow meneruskan --thread dan fields', async () => {
+test('workflow forwards --thread and fields', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.workflow('plans', { limit: 3 }, { thread: 'abc' });
   assert.deepEqual(lastArgs(), ['cli', 'workflow', 'plans', '--thread', 'abc', 'limit:=3', '--json']);
 });
 
-test('board dengan limit', async () => {
+test('board with limit', async () => {
   const { harness, lastArgs } = makeHarness('[]');
   await harness.board({ limit: 5 });
   assert.deepEqual(lastArgs(), ['cli', 'board', '--limit', '5', '--json']);
 });
 
-test('kode keluar CLI diteruskan apa adanya', async () => {
+test('CLI exit code is forwarded as-is', async () => {
   for (const code of [0, 1, 2, 3, 64, 69, 70]) {
     const { harness } = makeHarness('{}', { code });
     const res = await harness.threadList({});
@@ -194,19 +194,19 @@ test('kode keluar CLI diteruskan apa adanya', async () => {
   }
 });
 
-test('EXIT memuat kode yang sama dengan CLI', () => {
+test('EXIT contains the same codes as the CLI', () => {
   assert.deepEqual(EXIT, { OK: 0, FAIL: 1, NEEDS_YOU: 2, STILL_RUNNING: 3, USAGE: 64, UNREACHABLE: 69, REFUSED: 70 });
 });
 
-test('tanpa exe: hasil 69 dan eksekutor tidak dipanggil', async () => {
+test('without exe: result 69 and the executor is not called', async () => {
   const client = new RiverPilot({ exe: null, config: { ...DEFAULT_CONFIG }, env: { PATH: '' }, platform: 'linux' });
   client.exe = null;
   const res = await client.cli(['thread', 'list']);
   assert.equal(res.code, EXIT.UNREACHABLE);
-  assert.match(res.stderr, /tidak ditemukan/);
+  assert.match(res.stderr, /not found/);
 });
 
-test('config default dan pembacaan dari path sementara', () => {
+test('default config and reading from a temporary path', () => {
   const tmp = process.env.TMPDIR || process.env.TEMP || '/tmp';
   const file = `${tmp}/rp_test_config_${Date.now()}.json`;
   const loaded = loadConfig({ RP_CONFIG: file }, process.platform);
@@ -214,7 +214,7 @@ test('config default dan pembacaan dari path sementara', () => {
   assert.deepEqual(loaded.config, { ...DEFAULT_CONFIG });
 });
 
-test('findExe menghormati RP_EXE dan PATH non-Windows', () => {
+test('findExe respects RP_EXE and non-Windows PATH', () => {
   const tmp = process.env.TMPDIR || process.env.TEMP || '/tmp';
   const found = findExe({ config: { exe: '' }, env: { RP_EXE: process.execPath }, platform: 'linux' });
   assert.equal(found, process.execPath);
@@ -222,7 +222,7 @@ test('findExe menghormati RP_EXE dan PATH non-Windows', () => {
   assert.equal(none, null);
 });
 
-test('config: gatewayApiKey tersimpan lewat setConfigValue dan terbaca loadConfig', async () => {
+test('config: gatewayApiKey is stored via setConfigValue and read by loadConfig', async () => {
   const { setConfigValue } = await import('../src/config.js');
   const tmp = process.env.TMPDIR || process.env.TEMP || '/tmp';
   const file = `${tmp}/rp_key_cfg_${Date.now()}.json`;
@@ -233,10 +233,10 @@ test('config: gatewayApiKey tersimpan lewat setConfigValue dan terbaca loadConfi
   assert.equal(fromEnv.config.gatewayApiKey, 'sk-rp-env');
 });
 
-test('format: waktu, durasi, clip, fieldArgs', () => {
+test('format: time, duration, clip, fieldArgs', () => {
   const now = new Date('2026-12-31T10:00:00Z');
-  assert.equal(fmt.fmtRelative('2026-12-31T09:59:40Z', now), 'baru saja');
-  assert.equal(fmt.fmtRelative('2026-12-31T09:50:00Z', now), '10 mnt lalu');
+  assert.equal(fmt.fmtRelative('2026-12-31T09:59:40Z', now), 'just now');
+  assert.equal(fmt.fmtRelative('2026-12-31T09:50:00Z', now), '10 min ago');
   assert.equal(fmt.fmtDuration(0), '0 dtk');
   assert.equal(fmt.fmtDuration(3660), '1 j 1 mnt');
   assert.equal(fmt.fmtDuration(90061), '1 hr 1 j 1 mnt');
@@ -245,15 +245,15 @@ test('format: waktu, durasi, clip, fieldArgs', () => {
   assert.equal(fmt.stripAnsi('\x1b[31mhi\x1b[0m'), 'hi');
 });
 
-test('HARNESS_MAP mencakup setiap metode publik Harness', () => {
+test('HARNESS_MAP covers every public Harness method', () => {
   const methods = Object.getOwnPropertyNames(Harness.prototype).filter((n) => n !== 'constructor' && !n.startsWith('_'));
   for (const name of methods) {
     const found = HARNESS_MAP.some((row) => new RegExp(`harness\\.${name}\\b`).test(row[2]));
-    assert.ok(found, `metode harness.${name} belum ada di HARNESS_MAP`);
+    assert.ok(found, `harness.${name} method is missing from HARNESS_MAP`);
   }
 });
 
-test('HARNESS_MAP hanya merujuk perintah rp yang benar-benar ada di registry CLI', async () => {
+test('HARNESS_MAP only references rp commands that actually exist in the CLI registry', async () => {
   const { COMMANDS } = await import('../src/cli/registry.js');
   const commands = new Set();
   for (const row of HARNESS_MAP) {
@@ -261,12 +261,12 @@ test('HARNESS_MAP hanya merujuk perintah rp yang benar-benar ada di registry CLI
     if (m) commands.add(m[1]);
   }
   for (const cmd of commands) {
-    assert.equal(typeof COMMANDS[cmd], 'function', `perintah rp ${cmd} tidak ada di registry CLI`);
+    assert.equal(typeof COMMANDS[cmd], 'function', `rp command ${cmd} is missing from the CLI registry`);
   }
 });
 
-test('format: toAscii dan preferAscii untuk konsol Windows lama', () => {
-  assert.equal(fmt.toAscii('\u25CF jalan \u00B7 \u2014 selesai\u2026'), '* jalan - - selesai...');
+test('format: toAscii and preferAscii for legacy Windows consoles', () => {
+  assert.equal(fmt.toAscii('\u25CF running \u00B7 \u2014 done\u2026'), '* running - - done...');
   assert.equal(fmt.toAscii('aman'), 'aman');
   assert.equal(fmt.preferAscii({}, 'linux'), false);
   assert.equal(fmt.preferAscii({}, 'win32'), true);
@@ -275,7 +275,7 @@ test('format: toAscii dan preferAscii untuk konsol Windows lama', () => {
   assert.equal(fmt.preferAscii({ RP_ASCII: '0' }, 'win32'), false);
 });
 
-test('semua config & state rp berada di dalam folder kerja (.rp)', async () => {
+test('all rp config & state live inside the working folder (.rp)', async () => {
   const { configPath, statePath, stateDir, PROJECT_ROOT } = await import('../src/config.js');
   const path = await import('node:path');
   assert.equal(stateDir({}), path.join(PROJECT_ROOT, '.rp'));
@@ -283,20 +283,20 @@ test('semua config & state rp berada di dalam folder kerja (.rp)', async () => {
   assert.equal(statePath('gateway-threads.json'), path.join(PROJECT_ROOT, '.rp', 'gateway-threads.json'));
   assert.equal(statePath('usage.jsonl'), path.join(PROJECT_ROOT, '.rp', 'usage.jsonl'));
   for (const platform of ['win32', 'linux', 'darwin']) {
-    assert.ok(configPath({}, platform).startsWith(PROJECT_ROOT), `configPath(${platform}) di luar folder kerja`);
+    assert.ok(configPath({}, platform).startsWith(PROJECT_ROOT), `configPath(${platform}) is outside the working folder`);
   }
   assert.ok(!configPath({}, 'win32').toLowerCase().includes('appdata'));
   assert.ok(!configPath({}, 'linux').includes('.config'));
   assert.equal(configPath({ RP_CONFIG: path.join(PROJECT_ROOT, 'x.json') }), path.join(PROJECT_ROOT, 'x.json'));
 });
 
-test('setModel meneruskan contextWindow sebagai angka typed-JSON', async () => {
+test('setModel forwards contextWindow as a typed-JSON number', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.setModel('abc', { model: 'river/m', effort: 'medium', contextWindow: 200000 });
   assert.deepEqual(lastArgs(), ['cli', 'act', 'set_model', 'id=abc', 'model=river/m', 'effort=medium', 'contextWindow:=200000', '--json']);
 });
 
-test('DEFAULT_CONFIG memuat pengaturan gateway baru di folder kerja', () => {
+test('DEFAULT_CONFIG contains the new gateway settings in the working folder', () => {
   assert.equal(DEFAULT_CONFIG.gatewayThreadMode, 'per-request');
   assert.equal(DEFAULT_CONFIG.gatewayThreadPlacement, 'backlog');
   assert.equal(typeof DEFAULT_CONFIG.gatewayEffort, 'string');

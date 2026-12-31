@@ -40,12 +40,12 @@ function main() {
     if (!checkOnly) fs.writeFileSync(file, after, 'utf8');
   }
   if (checkOnly) {
-    for (const file of changed) process.stdout.write(`perlu diformat: ${file}\n`);
-    process.stdout.write(changed.length ? `format --check: ${changed.length} berkas belum rapi\n` : `format --check: ${files.length} berkas rapi\n`);
+    for (const file of changed) process.stdout.write(`needs formatting: ${file}\n`);
+    process.stdout.write(changed.length ? `format --check: ${changed.length} files not formatted\n` : `format --check: ${files.length} files formatted\n`);
     process.exitCode = changed.length ? 1 : 0;
     return;
   }
-  process.stdout.write(`format: ${changed.length} dari ${files.length} berkas dirapikan\n`);
+  process.stdout.write(`format: ${changed.length} of ${files.length} files formatted\n`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

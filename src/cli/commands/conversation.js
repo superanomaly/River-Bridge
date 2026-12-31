@@ -12,7 +12,7 @@ function renderChiefMessage(json, { ink, now, count }) {
       .slice(-count)
       .map((message) => {
         const when = ink.paint(fmtTime(message.at, now), 'gray');
-        const who = message.kind === 'user' ? ink.paint('anda', 'cyan') : ink.paint('chief', 'green');
+        const who = message.kind === 'user' ? ink.paint('you', 'cyan') : ink.paint('chief', 'green');
         const text = clip(String(message.text ?? message.excerpt ?? '').replace(/\s+/g, ' '), 600);
         return `${when} ${who}  ${text}`;
       })
@@ -25,7 +25,7 @@ function renderChiefMessage(json, { ink, now, count }) {
 async function say(ctx) {
   const o = parseOpts(ctx.args, { flags: ['wait', 'no-wait'], values: ['timeout', 'thread', 'key'], aliases: { t: 'timeout' } });
   const message = o._.join(' ');
-  if (!message) throw new UsageError('pesan wajib diisi: rp say "halo"');
+  if (!message) throw new UsageError('message is required: rp say "hello"');
   const result = await ctx.h.chiefSay(message, { wait: !o['no-wait'], timeoutSecs: o.timeout, thread: o.thread, key: o.key });
   ctx.show(result, (json) => {
     if (typeof json === 'string') return json;

@@ -40,12 +40,12 @@ function stubHarness({ models = makeModels(), defaultRoute = { provider: 'river'
     threads: [],
     async models() {
       calls.push(['models']);
-      if (harness.modelsError) return { ok: false, code: 1, json: null, stderr: 'models gagal' };
+      if (harness.modelsError) return { ok: false, code: 1, json: null, stderr: 'models failed' };
       return { ok: true, code: 0, json: { models, providers: [...new Set(models.map((m) => m.provider))] } };
     },
     async modelRoute() {
       calls.push(['modelRoute']);
-      if (harness.modelRouteError) return { ok: false, code: 1, json: null, stderr: 'route gagal' };
+      if (harness.modelRouteError) return { ok: false, code: 1, json: null, stderr: 'route failed' };
       return { ok: true, code: 0, json: defaultRoute };
     },
     async create(prompt, opts) {
@@ -73,7 +73,7 @@ function stubHarness({ models = makeModels(), defaultRoute = { provider: 'river'
     },
     async setModel(thread, opts) {
       calls.push(['setModel', thread, opts]);
-      if (harness.rejectContextWindow && opts?.contextWindow) return { ok: false, code: 1, json: null, stderr: 'context window ditolak model' };
+      if (harness.rejectContextWindow && opts?.contextWindow) return { ok: false, code: 1, json: null, stderr: 'context window rejected by model' };
       return { ok: true, code: 0, json: { id: thread, ...opts } };
     },
     async act(name, fields) {
@@ -105,11 +105,11 @@ function postChat(url, body, headers = {}) {
   return fetch(`${url}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify({ messages: [{ role: 'user', content: 'halo' }], ...body }),
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'hello' }], ...body }),
   });
 }
 
-test('defaultContextWindowFor: DeepSeek & Kimi 1M, model lain 0', () => {
+test('defaultContextWindowFor: DeepSeek & Kimi 1M, other models 0', () => {
   assert.equal(defaultContextWindowFor(DEEPSEEK), 1_000_000);
   assert.equal(defaultContextWindowFor('river/moonshotai/Kimi-K3.1-Pro'), 1_000_000);
   assert.equal(defaultContextWindowFor('asari/deepseek-v4.1-flash-1214-flex'), 1_000_000);
@@ -119,7 +119,7 @@ test('defaultContextWindowFor: DeepSeek & Kimi 1M, model lain 0', () => {
   assert.equal(defaultContextWindowFor(undefined), 0);
 });
 
-test('GET /v1/models: context_window 1M untuk DeepSeek & Kimi, null untuk model tak dikenal', async () => {
+test('GET /v1/models: context_window 1M for DeepSeek & Kimi, null for unknown models', async () => {
   const harness = stubHarness();
   const { server, url } = await startServer({ harness });
   try {
@@ -139,7 +139,7 @@ test('GET /v1/models: context_window 1M untuk DeepSeek & Kimi, null untuk model 
   }
 });
 
-test('GET /v1/models: context_window dari River Pilot dipakai bila ada (tidak ditimpa default)', async () => {
+test('GET /v1/models: context_window from River Pilot is used when present (not overwritten by default)', async () => {
   const models = makeModels().map((m) => (m.id === DEEPSEEK ? { ...m, contextWindow: 256000 } : m));
   const harness = stubHarness({ models });
   const { server, url } = await startServer({ harness });
@@ -152,7 +152,7 @@ test('GET /v1/models: context_window dari River Pilot dipakai bila ada (tidak di
   }
 });
 
-test('thread baru DeepSeek: contextWindow 1M diterapkan lewat set_model SEBELUM wait', async () => {
+test('new DeepSeek thread: 1M contextWindow is applied via set_model BEFORE wait', async () => {
   const harness = stubHarness();
   const { server, url } = await startServer({ harness });
   try {
@@ -165,8 +165,8 @@ test('thread baru DeepSeek: contextWindow 1M diterapkan lewat set_model SEBELUM 
     assert.equal(createCall[2].effort, 'high');
     const setIndex = harness.calls.findIndex((c) => c[0] === 'setModel');
     const waitIndex = harness.calls.findIndex((c) => c[0] === 'wait');
-    assert.ok(setIndex >= 0, 'setModel dipanggil');
-    assert.ok(setIndex < waitIndex, 'contextWindow diterapkan sebelum menunggu balasan');
+    assert.ok(setIndex >= 0, 'setModel is called');
+    assert.ok(setIndex < waitIndex, 'contextWindow is applied before waiting for the reply');
     assert.deepEqual(harness.calls[setIndex][2], { contextWindow: 1_000_000 });
     const threadId = body.x_river_pilot.thread_id;
     assert.equal(server.threadState.get(threadId).contextWindow, 1_000_000);
@@ -175,7 +175,7 @@ test('thread baru DeepSeek: contextWindow 1M diterapkan lewat set_model SEBELUM 
   }
 });
 
-test('thread baru Kimi: contextWindow 1M; model lain (tanpa default) tidak memanggil set_model', async () => {
+test('new Kimi thread: contextWindow 1M; other models (no default) do not call set_model', async () => {
   const harness = stubHarness();
   const { server, url } = await startServer({ harness });
   try {
@@ -195,7 +195,7 @@ test('thread baru Kimi: contextWindow 1M; model lain (tanpa default) tidak meman
   }
 });
 
-test('context_window eksplisit menang atas default; gatewayContextWindow menang atas default model', async () => {
+test('explicit context_window wins over the default; gatewayContextWindow wins over the model default', async () => {
   const harness = stubHarness();
   const { server, url } = await startServer({ harness, config: { gatewayContextWindow: 512000 } });
   try {
@@ -213,7 +213,7 @@ test('context_window eksplisit menang atas default; gatewayContextWindow menang 
   }
 });
 
-test('alias rp: model default diambil dari River Pilot (modelRoute) sehingga default 1M tetap berlaku', async () => {
+test('rp alias: default model is read from River Pilot (modelRoute) so the 1M default still applies', async () => {
   const harness = stubHarness();
   const { server, url } = await startServer({ harness });
   try {
@@ -223,13 +223,13 @@ test('alias rp: model default diambil dari River Pilot (modelRoute) sehingga def
     assert.equal(body.x_river_pilot.context_window, 1_000_000);
     assert.equal(body.model, 'rp');
     assert.equal(harness.calls.find((c) => c[0] === 'create')[2].model, DEEPSEEK);
-    assert.ok(harness.calls.some((c) => c[0] === 'modelRoute'), 'modelRoute dipanggil sekali untuk default');
+    assert.ok(harness.calls.some((c) => c[0] === 'modelRoute'), 'modelRoute is called once for the default');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test('alias rp tetap jalan bila modelRoute gagal (fallback tanpa contextWindow)', async () => {
+test('rp alias still works when modelRoute fails (fallback without contextWindow)', async () => {
   const harness = stubHarness();
   harness.modelRouteError = true;
   const { server, url } = await startServer({ harness });
@@ -242,7 +242,7 @@ test('alias rp tetap jalan bila modelRoute gagal (fallback tanpa contextWindow)'
   }
 });
 
-test('multi akun/provider: kirim ke model provider lain → create pakai id itu; pindah thread antar provider → set_model model+contextWindow', async () => {
+test('multi-account/provider: send to a model from another provider → create uses that id; move thread across providers → set_model model+contextWindow', async () => {
   const harness = stubHarness();
   const { server, url } = await startServer({ harness });
   try {
@@ -252,7 +252,7 @@ test('multi akun/provider: kirim ke model provider lain → create pakai id itu;
     const threadId = firstBody.x_river_pilot.thread_id;
     const createCall = harness.calls.find((c) => c[0] === 'create');
     assert.equal(createCall[2].model, OTHER_ACCOUNT_MODEL);
-    assert.equal(createCall[2].effort, 'medium', 'effort dipetakan ke daftar model provider asari');
+    assert.equal(createCall[2].effort, 'medium', 'effort is mapped to the provider model list');
     assert.equal(firstBody.x_river_pilot.context_window, 1_000_000);
 
     harness.calls.length = 0;
@@ -260,7 +260,7 @@ test('multi akun/provider: kirim ke model provider lain → create pakai id itu;
     assert.equal(switched.status, 200);
     const patch = harness.calls.find((c) => c[0] === 'setModel')?.[2];
     assert.deepEqual(patch, { model: KIMI, effort: 'max', contextWindow: 1_000_000 });
-    assert.ok(harness.calls.some((c) => c[0] === 'send' && c[1] === threadId), 'thread yang sama dipakai ulang');
+    assert.ok(harness.calls.some((c) => c[0] === 'send' && c[1] === threadId), 'the same thread is reused');
 
     harness.calls.length = 0;
     const back = await postChat(url, { model: DEEPSEEK, reasoning_effort: 'high' }, { 'x-rp-thread': threadId });
@@ -271,7 +271,7 @@ test('multi akun/provider: kirim ke model provider lain → create pakai id itu;
   }
 });
 
-test('state lama: thread yang dibuat tanpa model terpetakan tetap bisa dipindah ke model eksplisit', async () => {
+test('legacy state: a thread created without a mapped model can still be moved to an explicit model', async () => {
   const harness = stubHarness();
   harness.modelRouteError = true;
   const { server, url } = await startServer({ harness });
@@ -290,7 +290,7 @@ test('state lama: thread yang dibuat tanpa model terpetakan tetap bisa dipindah 
   }
 });
 
-test('model tanpa keluarga dikenal (contextWindow 0) tidak memanggil set_model meski thread baru', async () => {
+test('model with no known family (contextWindow 0) does not call set_model even for a new thread', async () => {
   const harness = stubHarness();
   const { server, url } = await startServer({ harness, config: { gatewayContextWindow: 0 } });
   try {

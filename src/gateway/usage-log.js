@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
-const NO_KEY_LABEL = '(tanpa)';
+const NO_KEY_LABEL = '(none)';
 
 function emptyBucket() {
   return { requests: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };

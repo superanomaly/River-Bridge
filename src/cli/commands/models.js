@@ -6,7 +6,7 @@ import { stringify } from '../io.js';
 function parseContextWindow(raw) {
   if (raw === undefined) return undefined;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value <= 0) throw new UsageError('--context-window harus bilangan bulat > 0');
+  if (!Number.isInteger(value) || value <= 0) throw new UsageError('--context-window must be an integer > 0');
   return value;
 }
 
@@ -33,7 +33,7 @@ async function effort(ctx) {
   const o = parseOpts(ctx.args, { flags: [], values: [] });
   const thread = needThread(o._[0]);
   const level = checkEffort(o._[1]);
-  if (!level) throw new UsageError('level effort wajib diisi: low, medium, high, max');
+  if (!level) throw new UsageError('effort level is required: low, medium, high, max');
   const result = await ctx.h.setModel(thread, { effort: level });
   ctx.show(result, (json) => (typeof json === 'string' ? json : stringify(json)));
 }

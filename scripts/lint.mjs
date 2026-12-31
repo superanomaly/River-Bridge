@@ -12,8 +12,8 @@ const SIDE_EFFECT_IMPORT_PATTERN = /(?:^|\n)\s*import\s*['"]([^'"]+)['"]/g;
 const FORBIDDEN_IN_SRC = /(^|\n)\s*console\.(log|info|warn|error)\s*\(/;
 const GATEWAY_FORBIDDEN_IMPORTS = [/from\s+['"][^'"]*\/cli\//, /from\s+['"][^'"]*\/(client|harness)\.js['"]/];
 const LAYER_RULES = [
-  { dir: 'src/gateway', patterns: GATEWAY_FORBIDDEN_IMPORTS, message: 'gateway tidak boleh bergantung pada CLI/client/harness (DIP: harness disuntik)' },
-  { dir: 'src', patterns: [/from\s+['"][^'"]*(scripts|bin|tests)\//], message: 'src tidak boleh mengimpor scripts/bin/tests' },
+  { dir: 'src/gateway', patterns: GATEWAY_FORBIDDEN_IMPORTS, message: 'gateway must not depend on CLI/client/harness (DIP: harness is injected)' },
+  { dir: 'src', patterns: [/from\s+['"][^'"]*(scripts|bin|tests)\//], message: 'src must not import scripts/bin/tests' },
 ];
 
 function walk(dir, out = []) {
@@ -46,7 +46,7 @@ function checkComments(file, source) {
     line: comment.line,
     column: comment.column,
     rule: 'no-comments',
-    detail: `komentar ${comment.kind} tidak diizinkan`,
+    detail: `comments (${comment.kind}) are not allowed`,
   }));
 }
 
@@ -54,12 +54,12 @@ function checkWhitespace(file, source) {
   const issues = [];
   const lines = source.split('\n');
   lines.forEach((line, index) => {
-    if (/[ \t]+$/.test(line)) issues.push({ file: rel(file), line: index + 1, rule: 'no-trailing-whitespace', detail: 'spasi di akhir baris' });
-    if (line.includes('\t')) issues.push({ file: rel(file), line: index + 1, rule: 'no-tabs', detail: 'tab tidak diizinkan' });
-    if (line.endsWith('\r')) issues.push({ file: rel(file), line: index + 1, rule: 'lf-only', detail: 'akhiran baris harus LF' });
+    if (/[ \t]+$/.test(line)) issues.push({ file: rel(file), line: index + 1, rule: 'no-trailing-whitespace', detail: 'trailing whitespace' });
+    if (line.includes('\t')) issues.push({ file: rel(file), line: index + 1, rule: 'no-tabs', detail: 'tabs are not allowed' });
+    if (line.endsWith('\r')) issues.push({ file: rel(file), line: index + 1, rule: 'lf-only', detail: 'line endings must be LF' });
   });
-  if (!source.endsWith('\n')) issues.push({ file: rel(file), line: lines.length, rule: 'final-newline', detail: 'berkas harus diakhiri baris baru' });
-  if (/\n\n\n/.test(source)) issues.push({ file: rel(file), line: 1, rule: 'max-blank-lines', detail: 'maksimal satu baris kosong berurutan' });
+  if (!source.endsWith('\n')) issues.push({ file: rel(file), line: lines.length, rule: 'final-newline', detail: 'file must end with a newline' });
+  if (/\n\n\n/.test(source)) issues.push({ file: rel(file), line: 1, rule: 'max-blank-lines', detail: 'at most one consecutive blank line' });
   return issues;
 }
 
@@ -68,7 +68,7 @@ function checkSourceRules(file, source) {
   const relative = rel(file);
   const consoleUse = FORBIDDEN_IN_SRC.exec(source);
   if (relative.startsWith('src/') && consoleUse) {
-    issues.push({ file: relative, line: lineOf(source, consoleUse.index), rule: 'no-console-in-src', detail: 'src harus memakai out/stream, bukan console.*' });
+    issues.push({ file: relative, line: lineOf(source, consoleUse.index), rule: 'no-console-in-src', detail: 'src must use out/stream, not console.*' });
   }
   for (const layer of LAYER_RULES.filter((rule) => relative.startsWith(`${rule.dir}/`))) {
     for (const pattern of layer.patterns) {
@@ -145,13 +145,13 @@ export function lint() {
 function main() {
   const { files, issues } = lint();
   if (issues.length === 0) {
-    process.stdout.write(`lint: ${files} berkas lolos (sintaks, tanpa komentar, gaya, batas modul, tanpa impor melingkar)\n`);
+    process.stdout.write(`lint: ${files} files passed (syntax, no comments, style, module boundaries, no circular imports)\n`);
     return;
   }
   for (const issue of issues) {
     process.stdout.write(`${issue.file}:${issue.line ?? 1}${issue.column ? `:${issue.column}` : ''}  ${issue.rule}  ${issue.detail}\n`);
   }
-  process.stdout.write(`lint: ${issues.length} masalah di ${files} berkas\n`);
+  process.stdout.write(`lint: ${issues.length} issues in ${files} files\n`);
   process.exitCode = 1;
 }
 

@@ -72,7 +72,7 @@ export function createModelRouter({ harness, settings, clock = () => Date.now() 
         models = await getModels({ refresh: true });
         found = models?.find((entry) => entry.id === model) ?? null;
         if (!found && models) {
-          throw httpError(`model tidak ditemukan: ${model}`, {
+          throw httpError(`model not found: ${model}`, {
             statusCode: 404,
             kind: 'invalid_request',
             code: 'model_not_found',
@@ -88,7 +88,7 @@ export function createModelRouter({ harness, settings, clock = () => Date.now() 
   async function listModels() {
     const result = await harness.models();
     if (!result || !result.ok || !Array.isArray(result.json?.models)) {
-      throw httpError(result?.stderr?.trim() || 'daftar model tidak tersedia dari River Pilot', { statusCode: 502, kind: 'upstream' });
+      throw httpError(result?.stderr?.trim() || 'model list unavailable from River Pilot', { statusCode: 502, kind: 'upstream' });
     }
     const created = Math.floor(clock() / SECONDS_PER_MS);
     const data = result.json.models.map((entry) => ({

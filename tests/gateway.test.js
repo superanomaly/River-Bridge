@@ -26,7 +26,7 @@ function tempMapFile(name) {
   return path.join(dir, `${name}.json`);
 }
 
-function stubHarness({ threads = [], reply = 'Halo dari River Pilot', waitOutcome = null, delayMs = 0, reasoning = '' } = {}) {
+function stubHarness({ threads = [], reply = 'Hello from River Pilot', waitOutcome = null, delayMs = 0, reasoning = '' } = {}) {
   const calls = [];
   let idCounter = 0;
   const state = { active: 0, peak: 0 };
@@ -68,7 +68,7 @@ function stubHarness({ threads = [], reply = 'Halo dari River Pilot', waitOutcom
         return {
           ok: false,
           code: 2,
-          json: { state: 'waiting', outcome: 'needs_you', reply: '', question: { id: 'q1', question: 'Pakai opsi A?' }, approval: null },
+          json: { state: 'waiting', outcome: 'needs_you', reply: '', question: { id: 'q1', question: 'Use option A?' }, approval: null },
           stderr: '',
         };
       }
@@ -112,21 +112,21 @@ async function post(url, body, headers = {}) {
   return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 }
 
-test('post /v1/chat/completions membentuk jawaban OpenAI; mode shared memakai ulang thread', async () => {
+test('post /v1/chat/completions builds an OpenAI response; shared mode reuses the thread', async () => {
   const mapFile = tempMapFile('map');
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, apiKey: 'secret', threadMapFile: mapFile, config: { gatewayThread: 'OpenAI Gateway', gatewayThreadMode: 'shared' } });
   try {
     const res = await post(
       `${url}/v1/chat/completions`,
-      { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Halo!' }], reasoning_effort: 'medium' },
+      { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Hello!' }], reasoning_effort: 'medium' },
       { Authorization: 'Bearer secret' },
     );
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.object, 'chat.completion');
     assert.equal(body.choices[0].message.role, 'assistant');
-    assert.equal(body.choices[0].message.content, 'Halo dari River Pilot');
+    assert.equal(body.choices[0].message.content, 'Hello from River Pilot');
     assert.equal(body.choices[0].finish_reason, 'stop');
     assert.equal(body.x_river_pilot.thread_id, 'thread-1');
     assert.ok(body.usage.total_tokens > 0);
@@ -139,7 +139,7 @@ test('post /v1/chat/completions membentuk jawaban OpenAI; mode shared memakai ul
 
     const res2 = await post(
       `${url}/v1/chat/completions`,
-      { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Lagi' }] },
+      { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Again' }] },
       { Authorization: 'Bearer secret' },
     );
     assert.equal(res2.status, 200);
@@ -151,7 +151,7 @@ test('post /v1/chat/completions membentuk jawaban OpenAI; mode shared memakai ul
   }
 });
 
-test('auth: tanpa header Bearer yang cocok → 401 OpenAI error', async () => {
+test('auth: missing matching Bearer header → 401 OpenAI error', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, apiKey: 'secret', threadMapFile: tempMapFile('auth') });
   try {
@@ -159,14 +159,14 @@ test('auth: tanpa header Bearer yang cocok → 401 OpenAI error', async () => {
     assert.equal(noAuth.status, 401);
     const body = await noAuth.json();
     assert.equal(body.error.type, 'authentication_error');
-    const wrong = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }] }, { Authorization: 'Bearer salah' });
+    const wrong = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }] }, { Authorization: 'Bearer wrong' });
     assert.equal(wrong.status, 401);
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test('tanpa apiKey: permintaan diterima tanpa Authorization', async () => {
+test('without apiKey: requests are accepted without Authorization', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, apiKey: '', threadMapFile: tempMapFile('noauth') });
   try {
@@ -177,8 +177,8 @@ test('tanpa apiKey: permintaan diterima tanpa Authorization', async () => {
   }
 });
 
-test('stream: true → SSE chunk yang valid dan diakhiri [DONE]', async () => {
-  const h = stubHarness({ reply: 'jawaban streaming' });
+test('stream: true → valid SSE chunks ending with [DONE]', async () => {
+  const h = stubHarness({ reply: 'streaming answer' });
   const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('stream') });
   try {
     const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], stream: true });
@@ -189,15 +189,15 @@ test('stream: true → SSE chunk yang valid dan diakhiri [DONE]', async () => {
     assert.equal(lines[lines.length - 1], '[DONE]');
     const chunks = lines.slice(0, -1).map((l) => JSON.parse(l));
     assert.equal(chunks[0].choices[0].delta.role, 'assistant');
-    assert.equal(chunks[1].choices[0].delta.content, 'jawaban streaming');
+    assert.equal(chunks[1].choices[0].delta.content, 'streaming answer');
     assert.equal(chunks[2].choices[0].finish_reason, 'stop');
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test('x-rp-thread mengarahkan ke thread yang ada', async () => {
-  const h = stubHarness({ threads: [{ id: 'existing-123', title: 'Thread lain' }] });
+test('x-rp-thread points to an existing thread', async () => {
+  const h = stubHarness({ threads: [{ id: 'existing-123', title: 'Another thread' }] });
   const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('hint') });
   try {
     const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }] }, { 'x-rp-thread': 'existing-123' });
@@ -210,7 +210,7 @@ test('x-rp-thread mengarahkan ke thread yang ada', async () => {
   }
 });
 
-test('user berbeda → thread berbeda lewat peta', async () => {
+test('different user → different thread through the map', async () => {
   const h = stubHarness();
   const mapFile = tempMapFile('users');
   const { server, url } = await startServer({ harness: h, threadMapFile: mapFile });
@@ -226,7 +226,7 @@ test('user berbeda → thread berbeda lewat peta', async () => {
   }
 });
 
-test('timeout thread → 504 gateway_timeout, bukan finish_reason length (M-6)', async () => {
+test('thread timeout → 504 gateway_timeout, not finish_reason length (M-6)', async () => {
   const h = stubHarness({ waitOutcome: 'timeout' });
   const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('timeout') });
   try {
@@ -242,7 +242,7 @@ test('timeout thread → 504 gateway_timeout, bukan finish_reason length (M-6)',
   }
 });
 
-test('GET /v1/models mengembalikan format OpenAI', async () => {
+test('GET /v1/models returns the OpenAI format', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, apiKey: 'k', threadMapFile: tempMapFile('models') });
   try {
@@ -257,25 +257,25 @@ test('GET /v1/models mengembalikan format OpenAI', async () => {
   }
 });
 
-test('POST /v1/completions (legacy) juga bekerja', async () => {
-  const h = stubHarness({ reply: 'teks' });
+test('POST /v1/completions (legacy) also works', async () => {
+  const h = stubHarness({ reply: 'text' });
   const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('cmpl') });
   try {
-    const res = await post(`${url}/v1/completions`, { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', prompt: 'Halo' });
+    const res = await post(`${url}/v1/completions`, { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', prompt: 'Hello' });
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.object, 'text_completion');
-    assert.equal(body.choices[0].text, 'teks');
+    assert.equal(body.choices[0].text, 'text');
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test('body bukan JSON / tanpa messages → 400 OpenAI error', async () => {
+test('body is not JSON / no messages → 400 OpenAI error', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('errors') });
   try {
-    const bad = await fetch(`${url}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'bukan json' });
+    const bad = await fetch(`${url}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'not json' });
     assert.equal(bad.status, 400);
     assert.equal((await bad.json()).error.type, 'invalid_request_error');
     const empty = await post(`${url}/v1/chat/completions`, {});
@@ -285,7 +285,7 @@ test('body bukan JSON / tanpa messages → 400 OpenAI error', async () => {
   }
 });
 
-test('GET /health tanpa auth', async () => {
+test('GET /health without auth', async () => {
   const { server, url } = await startServer({ harness: stubHarness(), apiKey: 'k', threadMapFile: tempMapFile('health') });
   try {
     const res = await fetch(`${url}/health`);
@@ -304,15 +304,15 @@ test('mapEffort, buildPrompt, contentText', () => {
   assert.equal(mapEffort(undefined), undefined);
   assert.equal(contentText([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }]), 'a\nb');
   const prompt = buildPrompt([
-    { role: 'system', content: 'Jawab singkat' },
-    { role: 'user', content: 'Halo' },
+    { role: 'system', content: 'Answer briefly' },
+    { role: 'user', content: 'Hello' },
   ]);
-  assert.match(prompt, /Instruksi sistem dari klien/);
-  assert.match(prompt, /Jawab singkat/);
-  assert.match(prompt, /Halo$/);
+  assert.match(prompt, /System instructions from the client/);
+  assert.match(prompt, /Answer briefly/);
+  assert.match(prompt, /Hello$/);
 });
 
-test('thinking:false menurunkan effort ke low', async () => {
+test('thinking:false lowers effort to low', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('thinking') });
   try {
@@ -347,7 +347,7 @@ test('effortFromThinking & resolveEffort: thinking/reasoning → low|medium|high
   assert.equal(resolveEffort({}), undefined);
 });
 
-test('thinking:true menaikkan effort ke high lewat gateway', async () => {
+test('thinking:true raises effort to high through the gateway', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('thinking-on') });
   try {
@@ -360,7 +360,7 @@ test('thinking:true menaikkan effort ke high lewat gateway', async () => {
   }
 });
 
-test('thread minta izin (exit 2) → outcome needs_you dengan question, bukan 502', async () => {
+test('thread asks for permission (exit 2) → needs_you outcome with a question, not 502', async () => {
   const h = stubHarness({ waitOutcome: 'needs' });
   const { server, url } = await startServer({ harness: h, threadMapFile: tempMapFile('needs') });
   try {
@@ -369,32 +369,32 @@ test('thread minta izin (exit 2) → outcome needs_you dengan question, bukan 50
     const body = await res.json();
     assert.equal(body.x_river_pilot.outcome, 'needs_you');
     assert.equal(body.x_river_pilot.question.id, 'q1');
-    assert.match(body.choices[0].message.content, /menunggu jawaban/);
-    assert.match(body.choices[0].message.content, /Pakai opsi A\?/);
+    assert.match(body.choices[0].message.content, /waiting for an answer/);
+    assert.match(body.choices[0].message.content, /Use option A\?/);
     assert.equal(body.choices[0].finish_reason, 'stop');
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test('5 permintaan bersamaan tanpa user → 5 thread & 5 completion id berbeda, berjalan paralel', async () => {
+test('5 concurrent requests without a user → 5 threads & 5 distinct completion ids, running in parallel', async () => {
   const h = stubHarness({ delayMs: 40 });
   const { server, url } = await startServer({ harness: h });
   try {
     const results = await Promise.all(
-      Array.from({ length: 5 }, (_, i) => post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: `pesan ${i}` }] }).then((r) => r.json())),
+      Array.from({ length: 5 }, (_, i) => post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: `message ${i}` }] }).then((r) => r.json())),
     );
     const threadIds = results.map((r) => r.x_river_pilot.thread_id);
-    assert.equal(new Set(threadIds).size, 5, 'setiap permintaan dapat thread sendiri');
-    assert.equal(new Set(results.map((r) => r.id)).size, 5, 'setiap permintaan dapat completion id sendiri');
+    assert.equal(new Set(threadIds).size, 5, 'each request gets its own thread');
+    assert.equal(new Set(results.map((r) => r.id)).size, 5, 'each request gets its own completion id');
     assert.equal(h.calls.filter((c) => c[0] === 'create').length, 5);
-    assert.ok(h.state.peak >= 2, `thread berjalan paralel (puncak ${h.state.peak})`);
+    assert.ok(h.state.peak >= 2, `threads run in parallel (peak ${h.state.peak})`);
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test('conversation_id sama → thread sama dan diserialkan; berbeda → paralel', async () => {
+test('same conversation_id → same thread and serialized; different → parallel', async () => {
   const h = stubHarness({ delayMs: 25 });
   const { server, url } = await startServer({ harness: h });
   try {
@@ -402,9 +402,9 @@ test('conversation_id sama → thread sama dan diserialkan; berbeda → paralel'
       [1, 2].map((i) => post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: `x ${i}` }], conversation_id: 'conv-1' }).then((r) => r.json())),
     );
     assert.equal(two[0].x_river_pilot.thread_id, two[1].x_river_pilot.thread_id);
-    assert.equal(h.calls.filter((c) => c[0] === 'create').length, 1, 'hanya satu thread dibuat untuk conv-1');
+    assert.equal(h.calls.filter((c) => c[0] === 'create').length, 1, 'only one thread is created for conv-1');
     assert.equal(h.calls.filter((c) => c[0] === 'send').length, 1);
-    assert.equal(h.state.peak, 1, 'satu percakapan tidak tumpang tindih');
+    assert.equal(h.state.peak, 1, 'one conversation does not overlap with itself');
 
     h.state.peak = 0;
     await Promise.all([
@@ -417,7 +417,7 @@ test('conversation_id sama → thread sama dan diserialkan; berbeda → paralel'
   }
 });
 
-test('reasoning: default config gatewayEffort dipakai; eksplisit menang; medium didukung', async () => {
+test('reasoning: default gatewayEffort config is used; explicit wins; medium is supported', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, config: { gatewayThread: 'G', gatewayThreadMode: 'shared', gatewayEffort: 'low', gatewayModel: 'river/default' } });
   try {
@@ -435,48 +435,48 @@ test('reasoning: default config gatewayEffort dipakai; eksplisit menang; medium 
   }
 });
 
-test('max_tokens memotong keluaran dan menandai finish_reason=length', async () => {
-  const h = stubHarness({ reply: 'kata '.repeat(80).trim() });
+test('max_tokens truncates output and sets finish_reason=length', async () => {
+  const h = stubHarness({ reply: 'word '.repeat(80).trim() });
   const { server, url } = await startServer({ harness: h });
   try {
-    const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'panjang' }], max_tokens: 5 });
+    const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'long' }], max_tokens: 5 });
     const body = await res.json();
     const content = body.choices[0].message.content;
-    assert.ok(content.length <= 20, `panjang ${content.length} harus <= 20 karakter (5 token)`);
+    assert.ok(content.length <= 20, `length ${content.length} must be <= 20 characters (5 tokens)`);
     assert.equal(body.choices[0].finish_reason, 'length');
     assert.equal(body.x_river_pilot.truncated, true);
     const createCall = h.calls.find((c) => c[0] === 'create');
-    assert.match(createCall[1], /\[Batas keluaran\]/);
-    assert.match(createCall[1], /maksimal 5 token/);
+    assert.match(createCall[1], /\[Output limit\]/);
+    assert.match(createCall[1], /at most 5 tokens/);
 
     const res2 = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], max_completion_tokens: 1000 });
     const body2 = await res2.json();
     assert.equal(body2.choices[0].finish_reason, 'stop');
-    assert.equal(body2.choices[0].message.content, 'kata '.repeat(80).trim());
+    assert.equal(body2.choices[0].message.content, 'word '.repeat(80).trim());
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test('context_window: diminta → dipangkas di prompt dan diteruskan ke set_model thread', async () => {
+test('context_window: requested → trimmed in the prompt and forwarded to the thread set_model', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h });
   try {
     const res = await post(`${url}/v1/chat/completions`, {
       messages: [
-        { role: 'system', content: 'Aturan tetap' },
-        { role: 'user', content: 'pesan lama '.repeat(50) },
-        { role: 'assistant', content: 'jawaban lama '.repeat(50) },
+        { role: 'system', content: 'Fixed rule' },
+        { role: 'user', content: 'old message '.repeat(50) },
+        { role: 'assistant', content: 'old answer '.repeat(50) },
         { role: 'user', content: 'pertanyaan terbaru' },
       ],
       context_window: 200000,
     });
     assert.equal(res.status, 200);
     const createCall = h.calls.find((c) => c[0] === 'create');
-    assert.match(createCall[1], /Aturan tetap/);
+    assert.match(createCall[1], /Fixed rule/);
     assert.match(createCall[1], /pertanyaan terbaru$/);
     const setModelCall = h.calls.find((c) => c[0] === 'setModel');
-    assert.ok(setModelCall, 'context window diteruskan ke thread');
+    assert.ok(setModelCall, 'context window is forwarded to the thread');
     assert.deepEqual(setModelCall[2], { contextWindow: 200000 });
     const placement = h.calls.find((c) => c[0] === 'act' && c[1] === 'set_placement');
     assert.equal(placement[2].placement, 'backlog');
@@ -485,17 +485,17 @@ test('context_window: diminta → dipangkas di prompt dan diteruskan ke set_mode
   }
 });
 
-test('context_window ditolak model → 400 dengan pesan upstream', async () => {
+test('context_window rejected by model → 400 with upstream message', async () => {
   const h = stubHarness();
   h.setModel = async () => ({ ok: false, code: 1, json: { error: 'Context window 12345 is not supported' }, stderr: '' });
   const { server, url } = await startServer({ harness: h });
   try {
-    const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], user: 'budi', context_window: 64000 });
+    const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], user: 'bob', context_window: 64000 });
     assert.equal(res.status, 400);
     const body = await res.json();
     assert.equal(body.error.param, 'context_window');
     assert.match(body.error.message, /not supported/);
-    const res2 = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'y' }], user: 'budi', context_window: 12345 });
+    const res2 = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'y' }], user: 'bob', context_window: 12345 });
     assert.equal(res2.status, 400);
     const body2 = await res2.json();
     assert.equal(body2.error.param, 'context_window');
@@ -505,14 +505,14 @@ test('context_window ditolak model → 400 dengan pesan upstream', async () => {
   }
 });
 
-test('tools: definisi fungsi masuk prompt; balasan JSON → tool_calls OpenAI', async () => {
-  const reply = JSON.stringify({ tool_calls: [{ name: 'get_cuaca', arguments: { kota: 'Bandung' } }] });
+test('tools: function definitions go into the prompt; JSON reply → OpenAI tool_calls', async () => {
+  const reply = JSON.stringify({ tool_calls: [{ name: 'get_weather', arguments: { city: 'Bandung' } }] });
   const h = stubHarness({ reply });
   const { server, url } = await startServer({ harness: h });
   try {
     const res = await post(`${url}/v1/chat/completions`, {
-      messages: [{ role: 'user', content: 'Cuaca Bandung?' }],
-      tools: [{ type: 'function', function: { name: 'get_cuaca', description: 'cuaca terkini', parameters: { type: 'object', properties: { kota: { type: 'string' } } } } }],
+      messages: [{ role: 'user', content: 'Bandung weather?' }],
+      tools: [{ type: 'function', function: { name: 'get_weather', description: 'current weather', parameters: { type: 'object', properties: { city: { type: 'string' } } } } }],
       tool_choice: 'auto',
     });
     assert.equal(res.status, 200);
@@ -522,57 +522,57 @@ test('tools: definisi fungsi masuk prompt; balasan JSON → tool_calls OpenAI', 
     assert.equal(msg.content, null);
     assert.equal(msg.tool_calls.length, 1);
     assert.equal(msg.tool_calls[0].type, 'function');
-    assert.equal(msg.tool_calls[0].function.name, 'get_cuaca');
-    assert.deepEqual(JSON.parse(msg.tool_calls[0].function.arguments), { kota: 'Bandung' });
+    assert.equal(msg.tool_calls[0].function.name, 'get_weather');
+    assert.deepEqual(JSON.parse(msg.tool_calls[0].function.arguments), { city: 'Bandung' });
     assert.match(msg.tool_calls[0].id, /^call_/);
     const prompt = h.calls.find((c) => c[0] === 'create')[1];
-    assert.match(prompt, /get_cuaca/);
-    assert.match(prompt, /cuaca terkini/);
+    assert.match(prompt, /get_weather/);
+    assert.match(prompt, /current weather/);
     assert.match(prompt, /tool_calls/);
-    assert.ok(body.x_river_pilot.tools.includes('get_cuaca'));
+    assert.ok(body.x_river_pilot.tools.includes('get_weather'));
 
-    await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], tools: [{ type: 'function', function: { name: 'get_cuaca' } }], tool_choice: 'none' });
+    await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], tools: [{ type: 'function', function: { name: 'get_weather' } }], tool_choice: 'none' });
     const lastCreate = h.calls.filter((c) => c[0] === 'create').pop();
-    assert.ok(!/get_cuaca/.test(lastCreate[1]), 'tools tidak boleh masuk prompt saat tool_choice=none');
+    assert.ok(!/get_weather/.test(lastCreate[1]), 'tools must not enter the prompt when tool_choice=none');
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test('tools: riwayat role=tool dan assistant.tool_calls ikut jadi prompt', async () => {
-  const h = stubHarness({ reply: 'Di Bandung cerah 30°C.' });
+test('tools: role=tool history and assistant.tool_calls also become part of the prompt', async () => {
+  const h = stubHarness({ reply: 'It is sunny in Bandung, 30°C.' });
   const { server, url } = await startServer({ harness: h });
   try {
     const res = await post(`${url}/v1/chat/completions`, {
       messages: [
-        { role: 'user', content: 'Cuaca Bandung?' },
-        { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_cuaca', arguments: '{"kota":"Bandung"}' } }] },
-        { role: 'tool', tool_call_id: 'call_1', name: 'get_cuaca', content: 'cerah 30C' },
+        { role: 'user', content: 'Bandung weather?' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_weather', arguments: '{"city":"Bandung"}' } }] },
+        { role: 'tool', tool_call_id: 'call_1', name: 'get_weather', content: 'cerah 30C' },
       ],
-      tools: [{ type: 'function', function: { name: 'get_cuaca', parameters: { type: 'object' } } }],
+      tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object' } } }],
     });
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.equal(body.choices[0].message.content, 'Di Bandung cerah 30°C.');
+    assert.equal(body.choices[0].message.content, 'It is sunny in Bandung, 30°C.');
     assert.equal(body.choices[0].finish_reason, 'stop');
     const prompt = h.calls.find((c) => c[0] === 'create')[1];
-    assert.match(prompt, /\[Pesan pengguna\]\nCuaca Bandung\?/);
-    assert.match(prompt, /get_cuaca\(\{"kota":"Bandung"\}\)/);
-    assert.match(prompt, /\[Hasil alat get_cuaca\]/);
+    assert.match(prompt, /\[User message\]\nBandung weather\?/);
+    assert.match(prompt, /get_weather\(\{"city":"Bandung"\}\)/);
+    assert.match(prompt, /\[Tool result get_weather\]/);
     assert.match(prompt, /cerah 30C/);
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test('stream dengan tool_calls dan stream_options.include_usage', async () => {
-  const reply = JSON.stringify({ tool_calls: [{ name: 'cari', arguments: { q: 'x' } }] });
+test('stream with tool_calls and stream_options.include_usage', async () => {
+  const reply = JSON.stringify({ tool_calls: [{ name: 'search', arguments: { q: 'x' } }] });
   const h = stubHarness({ reply });
   const { server, url } = await startServer({ harness: h });
   try {
     const res = await post(`${url}/v1/chat/completions`, {
-      messages: [{ role: 'user', content: 'cari' }],
-      tools: [{ type: 'function', function: { name: 'cari', parameters: { type: 'object' } } }],
+      messages: [{ role: 'user', content: 'search' }],
+      tools: [{ type: 'function', function: { name: 'search', parameters: { type: 'object' } } }],
       stream: true,
       stream_options: { include_usage: true },
     });
@@ -581,7 +581,7 @@ test('stream dengan tool_calls dan stream_options.include_usage', async () => {
     assert.equal(lines[lines.length - 1], '[DONE]');
     const chunks = lines.slice(0, -1).map((l) => JSON.parse(l));
     const deltaTool = chunks.find((c) => c.choices[0]?.delta?.tool_calls);
-    assert.equal(deltaTool.choices[0].delta.tool_calls[0].function.name, 'cari');
+    assert.equal(deltaTool.choices[0].delta.tool_calls[0].function.name, 'search');
     const finish = chunks.find((c) => c.choices[0]?.finish_reason);
     assert.equal(finish.choices[0].finish_reason, 'tool_calls');
     const usageChunk = chunks[chunks.length - 1];
@@ -592,14 +592,14 @@ test('stream dengan tool_calls dan stream_options.include_usage', async () => {
   }
 });
 
-test('POST /v1/responses: input string + instructions → objek response resmi', async () => {
-  const h = stubHarness({ reply: 'Empat' });
+test('POST /v1/responses: input string + instructions → official response object', async () => {
+  const h = stubHarness({ reply: 'Four' });
   const { server, url } = await startServer({ harness: h });
   try {
     const res = await post(`${url}/v1/responses`, {
       model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214',
-      instructions: 'Jawab satu kata',
-      input: 'Berapa 2+2?',
+      instructions: 'Answer with one word',
+      input: 'What is 2+2?',
       reasoning: { effort: 'medium' },
       max_output_tokens: 50,
     });
@@ -609,27 +609,27 @@ test('POST /v1/responses: input string + instructions → objek response resmi',
     assert.equal(body.status, 'completed');
     assert.equal(body.output[0].type, 'message');
     assert.equal(body.output[0].content[0].type, 'output_text');
-    assert.equal(body.output_text, 'Empat');
+    assert.equal(body.output_text, 'Four');
     assert.ok(body.usage.input_tokens > 0);
     assert.ok(body.usage.output_tokens > 0);
     assert.equal(typeof body.usage.input_tokens_details.cached_tokens, 'number');
     const createCall = h.calls.find((c) => c[0] === 'create');
     assert.equal(createCall[2].effort, 'high');
-    assert.match(createCall[1], /Jawab satu kata/);
-    assert.match(createCall[1], /Berapa 2\+2\?/);
+    assert.match(createCall[1], /Answer with one word/);
+    assert.match(createCall[1], /What is 2\+2\?/);
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
 test('POST /v1/responses stream + function_call', async () => {
-  const reply = JSON.stringify({ tool_calls: [{ name: 'cari', arguments: { q: 'berita' } }] });
+  const reply = JSON.stringify({ tool_calls: [{ name: 'search', arguments: { q: 'news' } }] });
   const h = stubHarness({ reply });
   const { server, url } = await startServer({ harness: h });
   try {
     const res = await post(`${url}/v1/responses`, {
-      input: [{ role: 'user', content: [{ type: 'input_text', text: 'Cari berita' }] }],
-      tools: [{ type: 'function', name: 'cari', parameters: { type: 'object' } }],
+      input: [{ role: 'user', content: [{ type: 'input_text', text: 'Search news' }] }],
+      tools: [{ type: 'function', name: 'search', parameters: { type: 'object' } }],
       stream: true,
     });
     const text = await res.text();
@@ -637,19 +637,19 @@ test('POST /v1/responses stream + function_call', async () => {
     assert.match(text, /event: response.output_item.done/);
     assert.match(text, /event: response.completed/);
     assert.match(text, /"type":"function_call"/);
-    assert.match(text, /"name":"cari"/);
+    assert.match(text, /"name":"search"/);
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test('catatan token: usage.jsonl + GET /v1/usage merekap per model & user', async () => {
+test('token log: usage.jsonl + GET /v1/usage summarize per model & user', async () => {
   const usageFile = tempMapFile('usage-rekap');
-  const h = stubHarness({ reply: 'Balasan uji', reasoning: 'Berpikir sejenak tentang jawaban' });
+  const h = stubHarness({ reply: 'Test reply', reasoning: 'Thinking briefly about the answer' });
   const { server, url } = await startServer({ harness: h, apiKey: 'k', usageLogFile: usageFile });
   try {
-    await post(`${url}/v1/chat/completions`, { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Halo' }], user: 'alice' }, { Authorization: 'Bearer k' });
-    await post(`${url}/v1/chat/completions`, { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Hai' }], user: 'bob' }, { Authorization: 'Bearer k' });
+    await post(`${url}/v1/chat/completions`, { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Hello' }], user: 'alice' }, { Authorization: 'Bearer k' });
+    await post(`${url}/v1/chat/completions`, { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Hi' }], user: 'bob' }, { Authorization: 'Bearer k' });
     const rows = new UsageLog(usageFile).entries();
     assert.equal(rows.length, 2);
     assert.equal(rows[0].user, 'alice');
@@ -675,7 +675,7 @@ test('catatan token: usage.jsonl + GET /v1/usage merekap per model & user', asyn
   }
 });
 
-test('GET /v1/models/:id mengembalikan satu model; model tak dikenal → 404', async () => {
+test('GET /v1/models/:id returns one model; unknown model → 404', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h });
   try {
@@ -691,15 +691,15 @@ test('GET /v1/models/:id mengembalikan satu model; model tak dikenal → 404', a
 });
 
 test('unit: parseToolCalls, normalizeTools, normalizeToolChoice, truncateToTokens, trimMessages, usageFrom', () => {
-  assert.equal(parseToolCalls('teks biasa'), null);
+  assert.equal(parseToolCalls('plain text'), null);
   assert.equal(parseToolCalls(''), null);
-  const calls = parseToolCalls('```json\n{"tool_calls":[{"name":"cari","arguments":{"q":"a"}}]}\n```', ['cari']);
+  const calls = parseToolCalls('```json\n{"tool_calls":[{"name":"search","arguments":{"q":"a"}}]}\n```', ['search']);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].function.name, 'cari');
+  assert.equal(calls[0].function.name, 'search');
   assert.equal(calls[0].function.arguments, '{"q":"a"}');
-  assert.equal(parseToolCalls('{"tool_calls":[{"name":"lain"}]}', ['cari']), null, 'nama tak dikenal ditolak');
-  assert.equal(parseToolCalls('{"name":"cari","arguments":{"q":1}}')[0].function.name, 'cari');
-  assert.equal(parseToolCalls('{"function_call":{"name":"cari","arguments":"{}"}}')[0].function.name, 'cari');
+  assert.equal(parseToolCalls('{"tool_calls":[{"name":"other"}]}', ['search']), null, 'unknown name is rejected');
+  assert.equal(parseToolCalls('{"name":"search","arguments":{"q":1}}')[0].function.name, 'search');
+  assert.equal(parseToolCalls('{"function_call":{"name":"search","arguments":"{}"}}')[0].function.name, 'search');
 
   const tools = normalizeTools({ tools: [{ type: 'function', function: { name: 'a', parameters: { type: 'object' } } }, { type: 'function', name: 'b' }], functions: [{ name: 'c' }] });
   assert.deepEqual(tools.map((t) => t.name), ['a', 'b', 'c']);
@@ -724,9 +724,9 @@ test('unit: parseToolCalls, normalizeTools, normalizeToolChoice, truncateToToken
   assert.ok(trimmed.length <= 3);
   assert.equal(trimMessages(history, 0), history);
 
-  const usage = usageFrom({ prompt: 'halo dunia', reply: 'hai', reasoning: 'mikir' });
+  const usage = usageFrom({ prompt: 'hello world', reply: 'hi', reasoning: 'think' });
   assert.equal(usage.prompt_tokens, 3);
-  assert.equal(usage.completion_tokens, usageFrom({ prompt: '', reply: 'hai', reasoning: 'mikir' }).completion_tokens);
+  assert.equal(usage.completion_tokens, usageFrom({ prompt: '', reply: 'hi', reasoning: 'think' }).completion_tokens);
   assert.equal(usage.total_tokens, usage.prompt_tokens + usage.completion_tokens);
   assert.equal(usage.estimated, true);
   assert.equal(usage.completion_tokens_details.reasoning_tokens, 2);

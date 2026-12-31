@@ -5,8 +5,8 @@ const MESSAGE_OVERHEAD_TOKENS = 4;
 const LAST_MESSAGE_RESERVE_TOKENS = 24;
 const MIN_TRIM_TOKENS = 4;
 const BOUNDARY_RATIO = 0.6;
-const SYSTEM_TRIM_MARKER = '\n[sistem dipotong]';
-const USER_TRIM_MARKER = '\n[dipotong]';
+const SYSTEM_TRIM_MARKER = '\n[system truncated]';
+const USER_TRIM_MARKER = '\n[truncated]';
 
 export function safeLiveContentChars(maxTokens) {
   const limit = Number(maxTokens);

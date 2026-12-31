@@ -39,7 +39,7 @@ export function createTranscriptPoller({ harness, threadId, sinceIso = '', inter
       const from = emitted.get(key) ?? 0;
       if (text.length <= from) continue;
       if (from > 0 && !text.startsWith(previous.slice(0, from))) {
-        warn(`teks transkrip ${key} berubah arah; delta dilewati`);
+        warn(`transcript text for ${key} changed direction; delta skipped`);
         emitted.set(key, text.length);
         continue;
       }
@@ -56,7 +56,7 @@ export function createTranscriptPoller({ harness, threadId, sinceIso = '', inter
       const items = Array.isArray(result?.json?.items) ? result.json.items : [];
       if (items.length) apply(items);
     } catch (error) {
-      warn(`poll transkrip gagal untuk thread ${threadId}: ${error?.message ?? error}`);
+      warn(`transcript poll failed for thread ${threadId}: ${error?.message ?? error}`);
     }
     polls += 1;
   }

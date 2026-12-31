@@ -59,7 +59,7 @@ export function readBody(req) {
       size += chunk.length;
       if (size > HARD_BODY_BYTES) {
         hardStopped = true;
-        reject(httpError('body terlalu besar', { statusCode: 413, kind: 'invalid_request', code: 'request_too_large' }));
+        reject(httpError('body too large', { statusCode: 413, kind: 'invalid_request', code: 'request_too_large' }));
         req.destroy();
         return;
       }
@@ -104,7 +104,7 @@ export function startHeartbeat(res, ms = HEARTBEAT_MS) {
 export function sseError(res, error) {
   const payload = {
     error: {
-      message: error?.message ?? 'kesalahan internal',
+      message: error?.message ?? 'internal error',
       type: errorType(error?.kind),
       code: error?.code ?? null,
       param: error?.param ?? null,
