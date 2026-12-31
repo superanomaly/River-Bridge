@@ -107,7 +107,6 @@ test('approveRequest tanpa request mengambil id dari waiting <thread>', async ()
   assert.deepEqual(calls[0], ['cli', 'backend', 'waiting', 'threadId=t1', '--json']);
   assert.deepEqual(calls[1], ['cli', 'act', 'approve', 'id=t1', 'allow:=true', 'request=apr1', '--json']);
 
-  // tanpa permintaan tertunda → kode 64 dengan pesan jelas, act approve tidak dipanggil
   let actCalls = 0;
   const runner2 = async (exe, args) => {
     if (args[1] === 'act') actCalls += 1;
@@ -201,7 +200,6 @@ test('EXIT memuat kode yang sama dengan CLI', () => {
 
 test('tanpa exe: hasil 69 dan eksekutor tidak dipanggil', async () => {
   const client = new RiverPilot({ exe: null, config: { ...DEFAULT_CONFIG }, env: { PATH: '' }, platform: 'linux' });
-  // findExe bisa saja menemukan /usr/bin/river-pilot di mesin nyata; paksa kosong
   client.exe = null;
   const res = await client.cli(['thread', 'list']);
   assert.equal(res.code, EXIT.UNREACHABLE);
@@ -231,7 +229,6 @@ test('config: gatewayApiKey tersimpan lewat setConfigValue dan terbaca loadConfi
   setConfigValue('gatewayApiKey', 'sk-rp-abc', { file });
   const loaded = loadConfig({}, process.platform, file);
   assert.equal(loaded.config.gatewayApiKey, 'sk-rp-abc');
-  // RP_CONFIG_GATEWAY_API_KEY menimpa
   const fromEnv = loadConfig({ RP_CONFIG_GATEWAY_API_KEY: 'sk-rp-env' }, process.platform, file);
   assert.equal(fromEnv.config.gatewayApiKey, 'sk-rp-env');
 });
@@ -256,16 +253,15 @@ test('HARNESS_MAP mencakup setiap metode publik Harness', () => {
   }
 });
 
-test('HARNESS_MAP hanya merujuk perintah rp yang benar-benar ada', async () => {
-  const { readFileSync } = await import('node:fs');
-  const src = readFileSync(new URL('../bin/rp.js', import.meta.url), 'utf8');
+test('HARNESS_MAP hanya merujuk perintah rp yang benar-benar ada di registry CLI', async () => {
+  const { COMMANDS } = await import('../src/cli/registry.js');
   const commands = new Set();
   for (const row of HARNESS_MAP) {
     const m = /^rp ([a-z][a-z-]*)/.exec(row[1]);
     if (m) commands.add(m[1]);
   }
   for (const cmd of commands) {
-    assert.ok(src.includes(`case '${cmd}':`), `perintah rp ${cmd} tidak ada di bin/rp.js`);
+    assert.equal(typeof COMMANDS[cmd], 'function', `perintah rp ${cmd} tidak ada di registry CLI`);
   }
 });
 
@@ -286,13 +282,11 @@ test('semua config & state rp berada di dalam folder kerja (.rp)', async () => {
   assert.equal(configPath({}), path.join(PROJECT_ROOT, '.rp', 'config.json'));
   assert.equal(statePath('gateway-threads.json'), path.join(PROJECT_ROOT, '.rp', 'gateway-threads.json'));
   assert.equal(statePath('usage.jsonl'), path.join(PROJECT_ROOT, '.rp', 'usage.jsonl'));
-  // tidak pernah keluar ke APPDATA / ~/.config
   for (const platform of ['win32', 'linux', 'darwin']) {
     assert.ok(configPath({}, platform).startsWith(PROJECT_ROOT), `configPath(${platform}) di luar folder kerja`);
   }
   assert.ok(!configPath({}, 'win32').toLowerCase().includes('appdata'));
   assert.ok(!configPath({}, 'linux').includes('.config'));
-  // RP_CONFIG tetap bisa menimpa secara eksplisit
   assert.equal(configPath({ RP_CONFIG: path.join(PROJECT_ROOT, 'x.json') }), path.join(PROJECT_ROOT, 'x.json'));
 });
 
