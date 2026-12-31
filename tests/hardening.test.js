@@ -1,4 +1,3 @@
-// Uji regresi untuk temuan audit (docs/audit-2026-12-31.md) — Fase 0 sampai Fase 3.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -103,7 +102,6 @@ async function startServer(opts = {}) {
   return { server, port, url: `http://127.0.0.1:${port}` };
 }
 
-/** Request HTTP mentah — supaya header Host/Origin bisa diatur bebas (fetch mengunci keduanya). */
 function rawRequest(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, method, path: reqPath, headers }, (res) => {
@@ -119,8 +117,6 @@ function rawRequest(port, { method = 'GET', path: reqPath = '/', headers = {}, b
     req.end();
   });
 }
-
-// ============================================================ Fase 0 — keamanan
 
 test('K-1: server menolak dibuat tanpa apiKey dan tanpa allowNoAuth eksplisit', () => {
   assert.throws(
@@ -271,8 +267,6 @@ test('M-11: validateValue menolak tipe salah (stringArray, boolean, oneOf)', () 
   assert.equal(validateValue('gatewayPort', 8787).ok, true);
 });
 
-// ============================================================ Fase 1 — kontrak API
-
 test('T-4: model tidak dikenal → 404 model_not_found; reasoning_effort tak dikenal → 400', async () => {
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, apiKey: 'k' });
@@ -405,8 +399,6 @@ test('M-6: thread yang masih berjalan setelah wait timeout → 504 gateway_timeo
   }
 });
 
-// ============================================================ Fase 2 — state & konkurensi
-
 test('M-8: rate limit per menit → 429 + Retry-After; batas konkurensi → 429', async () => {
   const { server, url } = await startServer({ harness: stubHarness(), apiKey: 'k', config: { gatewayRateLimitPerMin: 1 } });
   try {
@@ -506,17 +498,13 @@ test('M-8/M-11: UsageLog rotasi ke .1 saat melewati batas; ThreadMap prune & tul
   assert.equal(fs.readdirSync(path.dirname(mapFile)).filter((f) => f.endsWith('.tmp')).length, 0);
 });
 
-// ============================================================ Fase 3 — prompt, token, tools, CLI
-
 test('M-2: parseToolCalls menolak JSON biasa yang kebetulan punya name+arguments bila nama bukan alat terdaftar', () => {
   assert.equal(parseToolCalls('{"name":"Budi","arguments":"istri"}', ['get_suhu']), null);
   assert.equal(parseToolCalls('{"name":"hapus_semua","arguments":"{}"}', ['get_suhu']), null);
   const ok = parseToolCalls('{"name":"get_suhu","arguments":{"kota":"Bandung"}}', ['get_suhu']);
   assert.equal(ok.length, 1);
   assert.equal(ok[0].function.name, 'get_suhu');
-  // argumen bukan JSON valid → ditolak
   assert.equal(parseToolCalls('{"name":"get_suhu","arguments":"{rusak"}', ['get_suhu']), null);
-  // JSON di tengah teks tidak lagi dipotong
   assert.equal(parseToolCalls('Berikut hasilnya: {"name":"get_suhu","arguments":{}} selesai', ['get_suhu']), null);
 });
 
@@ -559,7 +547,6 @@ test('M-3: truncateToTokens tidak memutus pasangan surrogate emoji', () => {
   const text = '😀'.repeat(30);
   const cut = truncateToTokens(text, 5);
   assert.equal(cut.truncated, true);
-  // hasil potong harus tetap valid UTF-16 (tanpa lone surrogate)
   assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut.text));
 });
 
@@ -591,7 +578,6 @@ test('M-9: RiverPilot.cli menyisipkan --json sebelum terminator -- sehingga argu
 });
 
 test('M-9: rp exec tidak lagi memakan flag --json milik anak (teruskan ke child)', () => {
-  // diuji lewat perilaku insertBeforeTerminator pada RiverPilot dengan --target
   const seen = [];
   const rp = new RiverPilot({
     exe: 'river-pilot',
@@ -672,10 +658,8 @@ test('T-2: create/send mengirim prompt lewat stdin (-) dan menolak prompt > 1 Mi
   assert.match(huge.stderr, /terlalu panjang/);
 });
 
-// ============================================================ Fase 4 — kualitas
-
 test('R-1/R-7: displayWidth/clip aman untuk CJK & emoji; runProcess memotong output besar tanpa crash', async () => {
-  assert.equal(displayWidth('漢字'), 4); // lebar tampilan 2 per karakter
+  assert.equal(displayWidth('漢字'), 4);
   assert.equal(displayWidth('😀'), 2);
   const cut = clip('日本語テスト', 4);
   assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut));

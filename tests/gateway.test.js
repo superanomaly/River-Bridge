@@ -95,12 +95,10 @@ async function startServer(opts) {
     config: { gatewayThread: 'OpenAI Gateway' },
     threadMapFile: opts.threadMapFile ?? tempMapFile('threads'),
     usageLogFile: opts.usageLogFile ?? tempMapFile('usage'),
-    // Tanpa apiKey: butuh allowNoAuth eksplisit (K-1). Pengujian lama memakai mode ini.
     allowNoAuth: opts.allowNoAuth ?? !opts.apiKey,
     ...opts,
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  // Tutup koneksi keep-alive agar `server.close()` tidak menunggu undici
   const close = server.close.bind(server);
   server.close = (cb) => {
     server.closeAllConnections?.();
@@ -136,11 +134,9 @@ test('post /v1/chat/completions membentuk jawaban OpenAI; mode shared memakai ul
     assert.equal(typeof body.usage.completion_tokens_details.reasoning_tokens, 'number');
     const createCall = h.calls.find((c) => c[0] === 'create');
     assert.equal(createCall[2].model, 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214');
-    // T-4: medium dipetakan ke level terdekat yang didukung model (low/high/max → high)
     assert.equal(createCall[2].effort, 'high');
     assert.equal(createCall[2].title, 'OpenAI Gateway');
 
-    // permintaan kedua: thread bersama sudah ada → `send`, bukan `create` lagi
     const res2 = await post(
       `${url}/v1/chat/completions`,
       { model: 'river/deepseek-ai/DeepSeek-V4.1-Flash-1214', messages: [{ role: 'user', content: 'Lagi' }] },
@@ -342,7 +338,6 @@ test('effortFromThinking & resolveEffort: thinking/reasoning → low|medium|high
   assert.equal(effortFromThinking({ effort: 'max' }), 'max');
   assert.equal(effortFromThinking(undefined), undefined);
   assert.equal(mapEffort('MEDIUM'), 'medium');
-  // eksplisit menang atas thinking
   assert.equal(resolveEffort({ reasoning_effort: 'high', thinking: false }), 'high');
   assert.equal(resolveEffort({ reasoning: { effort: 'low' } }), 'low');
   assert.equal(resolveEffort({ reasoning: { enabled: false } }), 'low');
@@ -411,7 +406,6 @@ test('conversation_id sama → thread sama dan diserialkan; berbeda → paralel'
     assert.equal(h.calls.filter((c) => c[0] === 'send').length, 1);
     assert.equal(h.state.peak, 1, 'satu percakapan tidak tumpang tindih');
 
-    // dua percakapan berbeda berjalan bersamaan
     h.state.peak = 0;
     await Promise.all([
       post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'a' }], conversation_id: 'conv-2' }),
@@ -427,7 +421,6 @@ test('reasoning: default config gatewayEffort dipakai; eksplisit menang; medium 
   const h = stubHarness();
   const { server, url } = await startServer({ harness: h, config: { gatewayThread: 'G', gatewayThreadMode: 'shared', gatewayEffort: 'low', gatewayModel: 'river/default' } });
   try {
-    // tanpa reasoning_effort → pakai gatewayEffort
     const first = await (await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'a' }] })).json();
     assert.equal(first.choices[0].message.reasoning_effort, 'low');
     assert.equal(h.calls.find((c) => c[0] === 'create')[2].effort, 'low');
@@ -456,7 +449,6 @@ test('max_tokens memotong keluaran dan menandai finish_reason=length', async () 
     assert.match(createCall[1], /\[Batas keluaran\]/);
     assert.match(createCall[1], /maksimal 5 token/);
 
-    // max_completion_tokens juga dikenali
     const res2 = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], max_completion_tokens: 1000 });
     const body2 = await res2.json();
     assert.equal(body2.choices[0].finish_reason, 'stop');
@@ -499,7 +491,6 @@ test('context_window ditolak model → 400 dengan pesan upstream', async () => {
   const { server, url } = await startServer({ harness: h });
   try {
     const res = await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], user: 'budi', context_window: 64000 });
-    // M-5: pada thread baru pun kegagalan set_model tidak lagi ditelan → 400
     assert.equal(res.status, 400);
     const body = await res.json();
     assert.equal(body.error.param, 'context_window');
@@ -531,7 +522,7 @@ test('tools: definisi fungsi masuk prompt; balasan JSON → tool_calls OpenAI', 
     assert.equal(msg.content, null);
     assert.equal(msg.tool_calls.length, 1);
     assert.equal(msg.tool_calls[0].type, 'function');
-    assert.equal(msg.tool_calls[0].function.name, 'get_cuaca');    
+    assert.equal(msg.tool_calls[0].function.name, 'get_cuaca');
     assert.deepEqual(JSON.parse(msg.tool_calls[0].function.arguments), { kota: 'Bandung' });
     assert.match(msg.tool_calls[0].id, /^call_/);
     const prompt = h.calls.find((c) => c[0] === 'create')[1];
@@ -540,7 +531,6 @@ test('tools: definisi fungsi masuk prompt; balasan JSON → tool_calls OpenAI', 
     assert.match(prompt, /tool_calls/);
     assert.ok(body.x_river_pilot.tools.includes('get_cuaca'));
 
-    // tool_choice none → tools tidak ditawarkan
     await post(`${url}/v1/chat/completions`, { messages: [{ role: 'user', content: 'x' }], tools: [{ type: 'function', function: { name: 'get_cuaca' } }], tool_choice: 'none' });
     const lastCreate = h.calls.filter((c) => c[0] === 'create').pop();
     assert.ok(!/get_cuaca/.test(lastCreate[1]), 'tools tidak boleh masuk prompt saat tool_choice=none');
@@ -624,7 +614,7 @@ test('POST /v1/responses: input string + instructions → objek response resmi',
     assert.ok(body.usage.output_tokens > 0);
     assert.equal(typeof body.usage.input_tokens_details.cached_tokens, 'number');
     const createCall = h.calls.find((c) => c[0] === 'create');
-    assert.equal(createCall[2].effort, 'high'); // medium → high (level terdekat yang didukung)
+    assert.equal(createCall[2].effort, 'high');
     assert.match(createCall[1], /Jawab satu kata/);
     assert.match(createCall[1], /Berapa 2\+2\?/);
   } finally {

@@ -3,6 +3,35 @@
 Semua perubahan penting proyek ini dicatat di sini. Format mengikuti Keep a Changelog;
 versi mengikuti SemVer.
 
+## [2.2.0] — 2026-12-31
+
+Refactor arsitektur: modul per tanggung jawab, kode sumber tanpa komentar, lint + formatter.
+
+### Dipecah (SRP, batas modul jelas)
+- `src/gateway.js` (1.800+ baris) → `src/gateway/*.js`: effort, prompt, tokens, thread-map, usage-log, storage, http, security, rate-limit, locks, settings, routing, threads, conversation, completion, payloads, usage-record, routes, server. `src/gateway.js` kini barrel publik (kontrak impor tetap).
+- `bin/rp.js` (1.100+ baris) → `src/cli/`: args, io, context, help, version, registry, doctor, `commands/*` per domain (conversation, threads, models, needs, board, runtime, lowlevel, gateway, utility). Entry `bin/rp.js` tinggal 41 baris.
+- `src/config.js` → `src/paths.js` + `src/exe.js` + `src/river-config.js` (re-export dari config agar impor lama tetap jalan).
+- `src/index.js` memakai `createClient` dari `src/factory.js` (satu sumber pembuatan klien).
+- `src/harness.js`: helper `windowsCommandLine`, `promptTooLong`, pengumpul id approval terpusat; `src/proc.js`: kolektor stdout/stderr bersama; `src/format.js` & `src/views.js`: konstanta lebar kolom, tabel rentang lebar karakter.
+- Arah dependensi: CLI → gateway → domain; modul gateway tidak mengimpor CLI/client/harness (harness disuntik).
+
+### Perbaikan perilaku
+- `rp new --stdin` / `rp send --stdin` dan `@file` kini benar-benar terpasang (helper-nya sebelumnya ada tetapi tidak dipanggil dari perintah).
+- `rp new`, `rp model --effort`, `rp effort` memvalidasi level effort di CLI (UsageError sebelum memanggil River Pilot).
+- `--context-window` harus bilangan bulat > 0.
+- `setConfigValue`/`unsetConfigValue` menolak menimpa berkas config yang JSON-nya rusak (sebelumnya diam-diam ditimpa objek kosong).
+- `ThreadMap`/`UsageLog` memvalidasi entri saat dibaca dan melaporkan error baca/parse lewat `onError` → `server.errors` (tidak ditelan diam-diam).
+- `readRiverConfigSummary` hanya mengembalikan `null` untuk berkas tidak ada; error lain dilempar.
+- `rp last`/`rp chief "pesan"` tidak lagi memanggil `chief` sia-sia saat mengirim pesan.
+- `install.mjs` fallback wrapper memakai kutip tunggal shell yang benar (path dengan `"`/`$`/`'`).
+
+### Gaya & alat
+- Semua komentar dihapus dari kode sumber (shebang dipertahankan); dokumentasi ada di README, `rp --help`, dan `docs/`.
+- `scripts/lint.mjs` (menggantikan `scripts/check.mjs`): `node --check`, tanpa komentar, tanpa tab/spasi akhir/CRLF, final newline, maksimal satu baris kosong, tanpa `console.*` di `src/`, batas modul gateway, tanpa impor melingkar.
+- `scripts/format.mjs`: LF, tanpa spasi akhir, satu baris kosong maksimal, final newline (`--check` untuk CI).
+- `tests/cli.test.js` (7 tes): argumen, `@file`, registry perintah, konteks CLI; total 103 tes.
+- CI: `npm run lint`, `npm run format:check`, `npm test` di Node 18/20/22/24 × Windows/Linux.
+
 ## [2.1.0] — 2026-12-31
 
 Hardening keamanan, perbaikan kontrak API, keandalan state, dan kualitas — hasil audit

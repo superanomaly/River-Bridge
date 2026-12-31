@@ -19,7 +19,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Lint (syntax check)
-        run: node scripts/check.mjs
+      - name: Lint (sintaks, gaya, komentar, batas modul, impor melingkar)
+        run: npm run lint
+      - name: Format check
+        run: npm run format:check
       - name: Test
         run: npm test

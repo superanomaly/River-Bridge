@@ -152,7 +152,6 @@ rp config show --reveal             # tampilkan config termasuk kunci (tanpa --r
 - `/health` tidak membocorkan nama thread atau rahasia; field non-rahasia saja.
 - Job yang masih berjalan **tidak** dibatalkan saat klien memutus koneksi; thread River Pilot tetap menyelesaikan balasannya di daemon.
 
-
 ```bash
 export RP_CONFIG_gatewayModel="river/deepseek-ai/DeepSeek-V4.1-Flash-1214"   # opsional
 rp serve --port 8787                              # atau: rp gateway
@@ -326,21 +325,61 @@ Tampilan: di konsol Windows lama (tanpa UTF-8) glyph otomatis diganti ASCII (`* 
 ## 6. Struktur & pengujian
 
 ```
-bin/rp.js        CLI (juga bin/rp untuk POSIX dan bin/rp.cmd untuk Windows)
-src/client.js    RiverPilot — pembungkus `river-pilot … --json`
-src/harness.js   Harness — permukaan API yang sama dengan tool harness (+ HARNESS_MAP)
-src/gateway.js   server OpenAI-compatible (http bawaan Node)
-src/config.js    config rp, pencarian exe, ringkasan config.toml (tanpa kredensial)
-src/views.js     tampilan tabel/warna
-src/format.js    pemformatan murni (waktu, durasi, fields act)
-src/proc.js      eksekusi proses anak (timeout, stdin, lintas OS)
-scripts/install.mjs  pemasang PATH (Windows / Linux / macOS)
-tests/           node:test — rp.test.js + gateway.test.js + hardening.test.js (audit 47 temuan)
-docs/            audit-2026-12-31.md — hasil audit & rencana remediasi lengkap
-.rp/             config.json, gateway-threads.json, usage.jsonl (state lokal, di-.gitignore)
+bin/rp.js              CLI tipis: parse argumen → registry perintah → kode keluar
+src/cli/args.js        parse opsi/flag/fields CLI (berhenti di --)
+src/cli/context.js     konteks perintah: klien, harness, ink, out/err, show()
+src/cli/io.js          stdin/berkas (@file), stringify, warna
+src/cli/help.js        teks bantuan  ·  src/cli/version.js  versi dari package.json
+src/cli/registry.js    peta nama perintah → handler
+src/cli/commands/*.js  handler per domain: conversation, threads, models, needs, board,
+                       runtime, lowlevel, gateway, utility
+src/cli/doctor.js      pemeriksaan `rp doctor`
+src/client.js          RiverPilot — pembungkus `river-pilot … --json`
+src/harness.js         Harness — permukaan API yang sama dengan tool harness (+ HARNESS_MAP)
+src/config.js          skema + validasi + baca/tulis config rp
+src/paths.js           lokasi folder kerja & state (.rp)
+src/exe.js             pencarian executable River Pilot
+src/river-config.js    ringkasan config.toml River Pilot (tanpa kredensial)
+src/errors.js          kode keluar & kelas error
+src/format.js          pemformatan murni (waktu, durasi, lebar kolom, fields act)
+src/views.js           tampilan tabel/warna
+src/proc.js            eksekusi proses anak (timeout, stdin, batas output)
+src/factory.js         createClient()  ·  src/index.js  ekspor publik
+src/gateway.js         barrel publik gateway (kontrak impor tetap)
+src/gateway/effort.js      level reasoning, alias, thinking → effort
+src/gateway/prompt.js      prompt, tools, parsing tool call
+src/gateway/tokens.js      estimasi token, pemotongan, trim, usage
+src/gateway/thread-map.js  peta percakapan → thread (atomik, validasi, prune)
+src/gateway/usage-log.js   catatan pemakaian (.rp/usage.jsonl) + rotasi
+src/gateway/storage.js     tulis JSON atomik
+src/gateway/http.js        JSON/SSE helper, error HTTP, batas body
+src/gateway/security.js    Host/Origin/Bearer/klien
+src/gateway/rate-limit.js  rate limit jendela geser
+src/gateway/locks.js       kunci per-thread (bebas deadlock)
+src/gateway/settings.js    snapshot konfigurasi gateway
+src/gateway/routing.js     model & effort, daftar model
+src/gateway/threads.js     buat thread, setelan thread, izin thread/cwd/override
+src/gateway/conversation.js percakapan, antrean per thread, timeout/busy
+src/gateway/completion.js  validasi body, tools wajib, pemotongan, usage
+src/gateway/payloads.js    format respons Chat/Completions/Responses + SSE
+src/gateway/usage-record.js pencatatan usage per permintaan
+src/gateway/routes.js      middleware keamanan + router HTTP
+src/gateway/server.js      composition root (merakit modul gateway)
+scripts/install.mjs    pemasang PATH (Windows / Linux / macOS)
+scripts/lint.mjs       lint: sintaks, tanpa komentar, gaya, batas modul, impor melingkar
+scripts/format.mjs     formatter: LF, tanpa spasi akhir, satu baris kosong maksimal
+scripts/lib/js-comments.mjs  pemindai komentar string/template/regex
+Arah dependensi: CLI → gateway → domain (gateway tidak mengimpor CLI/harness; harness disuntik)
+tests/                 node:test — rp + gateway + hardening + cli
+docs/                  audit-2026-12-31.md — hasil audit & rencana remediasi lengkap
+.rp/                   config.json, gateway-threads.json, usage.jsonl (state lokal, di-.gitignore)
 ```
 
 ```bash
-npm test        # node --test tests/rp.test.js tests/gateway.test.js tests/hardening.test.js
-npm run doctor  # cek exe, config, daemon, Chief of Staff, model
+npm test          # node --test tests/rp.test.js tests/gateway.test.js tests/hardening.test.js tests/cli.test.js
+npm run lint      # sintaks + tanpa komentar + gaya + batas modul + bebas impor melingkar
+npm run format    # rapikan gaya (npm run format:check untuk memeriksa saja)
+npm run doctor    # cek exe, config, daemon, Chief of Staff, model
 ```
+
+Kode sumber tidak memuat komentar; dokumentasi perilaku ada di README ini, `rp --help`, dan `docs/`.
