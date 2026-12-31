@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import {
   createGatewayServer,
@@ -19,7 +21,7 @@ import {
 } from '../src/gateway.js';
 import { maskSecret, validateConfig, loadConfig, validateValue, writeFileAtomic, DEFAULT_CONFIG } from '../src/config.js';
 import { RiverPilot } from '../src/client.js';
-import { Harness } from '../src/harness.js';
+import { Harness, windowsCommandLine } from '../src/harness.js';
 import { runProcess } from '../src/proc.js';
 import { displayWidth, clip } from '../src/format.js';
 
@@ -603,6 +605,49 @@ test('M-9: rp exec tidak lagi memakan flag --json milik anak (teruskan ke child)
   return rp.cli(['exec', '--', 'echo', '--target', 'anak']).then(() => {
     assert.deepEqual(seen[0], ['cli', 'exec', '--target', 'hostA', '--json', '--', 'echo', '--target', 'anak']);
   });
+});
+
+test('M-9: windowsCommandLine mengutip aman untuk PowerShell dan membiarkan token biasa apa adanya', () => {
+  assert.equal(windowsCommandLine(['echo', 'halo']), 'echo halo');
+  assert.equal(windowsCommandLine(['node', '-e', "console.log('EXEC-OK')"]), "node -e 'console.log(''EXEC-OK'')'");
+  assert.equal(windowsCommandLine(['C:\\Program Files\\nodejs\\node.exe', '-v']), "'C:\\Program Files\\nodejs\\node.exe' -v");
+  assert.equal(windowsCommandLine(['echo', 'a $env:PATH b']), "echo 'a $env:PATH b'");
+  assert.equal(windowsCommandLine(['echo', '']), "echo ''");
+});
+
+test('M-9: Harness.exec di Windows menggabungkan >1 argumen menjadi satu baris perintah; platform lain tidak diubah', async () => {
+  const make = (platform) => {
+    const seen = [];
+    const client = {
+      async cli(args, opts) {
+        seen.push({ args, opts });
+        return { code: 0, stdout: '', stderr: '', json: null };
+      },
+    };
+    return { h: new Harness(client, { platform }), seen };
+  };
+  const win = make('win32');
+  await win.h.exec({ command: ['cmd', '/c', 'echo', 'hai'] });
+  assert.deepEqual(win.seen[0].args, ['exec', '--', 'cmd /c echo hai']);
+  await win.h.exec({ command: ['cmd', '/c', 'echo hai'] });
+  assert.deepEqual(win.seen[1].args, ['exec', '--', "cmd /c 'echo hai'"]);
+  const winOne = make('win32');
+  await winOne.h.exec({ command: ['echo halo'] });
+  assert.deepEqual(winOne.seen[0].args, ['exec', '--', 'echo halo']);
+  const linux = make('linux');
+  await linux.h.exec({ command: ['cmd', '/c', 'echo hai'] });
+  assert.deepEqual(linux.seen[0].args, ['exec', '--', 'cmd', '/c', 'echo hai']);
+});
+
+test('R-13: rp exec --stdin dan rp call - menolak stdin > 1 MiB dengan pesan jelas (bukan error River Pilot)', () => {
+  const bin = fileURLToPath(new URL('../bin/rp.js', import.meta.url));
+  const root = path.dirname(path.dirname(bin));
+  const big = 'x'.repeat(1024 * 1024 + 10);
+  for (const argv of [[bin, 'exec', '--stdin', '--', 'echo', 'halo'], [bin, 'call', '-']]) {
+    const r = spawnSync(process.execPath, argv, { cwd: root, input: big, encoding: 'utf8' });
+    assert.notEqual(r.status, 0, `argv ${argv.slice(1).join(' ')} seharusnya gagal`);
+    assert.match(r.stderr, /stdin terlalu besar/, `argv ${argv.slice(1).join(' ')}: ${r.stderr}`);
+  }
 });
 
 test('T-2: create/send mengirim prompt lewat stdin (-) dan menolak prompt > 1 MiB sebelum spawn', async () => {

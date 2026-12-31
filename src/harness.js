@@ -26,9 +26,22 @@ function promptTooLong(text) {
   };
 }
 
+/**
+ * River Pilot `exec` di Windows hanya benar menerima SATU string baris perintah; beberapa
+ * argumen digabung sebagai token berkutip tunggal lalu gagal di-parse PowerShell (M-9).
+ * Gabungkan menjadi satu baris perintah bergaya PowerShell: token aman apa adanya, sisanya
+ * dikutip tunggal dengan '' di dalamnya sehingga tidak ada ekspansi variabel.
+ */
+export function windowsCommandLine(command = []) {
+  const list = Array.isArray(command) ? command.map(String) : [String(command)];
+  const safe = /^[A-Za-z0-9_+=:,./\\@-]+$/;
+  return list.map((arg) => (arg && safe.test(arg) ? arg : `'${arg.replace(/'/g, "''")}'`)).join(' ');
+}
+
 export class Harness {
-  constructor(client) {
+  constructor(client, { platform = process.platform } = {}) {
     this.client = client;
+    this.platform = platform;
   }
 
   // ------------------------------------------------------------------ inti -- //
@@ -502,7 +515,9 @@ export class Harness {
     if (host) args.push('--host', String(host));
     if (stdin) args.push('-i');
     if (timeoutSecs) args.push('--timeout', String(timeoutSecs));
-    args.push('--', ...(Array.isArray(command) ? command.map(String) : [String(command)]));
+    const list = Array.isArray(command) ? command.map(String) : [String(command)];
+    const payload = this.platform === 'win32' && list.length > 1 ? [windowsCommandLine(list)] : list;
+    args.push('--', ...payload);
     return this.client.cli(args, { json: false, input });
   }
 

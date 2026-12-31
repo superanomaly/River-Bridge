@@ -762,7 +762,7 @@ async function main() {
     case 'call': {
       const raw = args[0];
       if (!raw) throw new UsageError('pakai: rp call <json|->');
-      const text = raw === '-' ? readFileSync(0, 'utf8') : raw;
+      const text = raw === '-' ? readStdinText() : raw;
       let request;
       try {
         request = JSON.parse(text);
@@ -787,7 +787,7 @@ async function main() {
       const o = parseOpts(args, { flags: ['stdin'], values: ['host', 'timeout'] });
       const command = o._.length ? o._ : [];
       if (!command.length) throw new UsageError('pakai: rp exec [--host H] [--stdin] -- <perintah...>');
-      const input = o.stdin ? readFileSync(0, 'utf8') : undefined;
+      const input = o.stdin ? readStdinText() : undefined;
       const r = await h.exec({ host: o.host, stdin: o.stdin, timeoutSecs: o.timeout, command, input });
       if (r.stdout) process.stdout.write(r.stdout);
       if (r.stderr) process.stderr.write(r.stderr);
