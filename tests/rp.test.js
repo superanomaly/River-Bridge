@@ -91,6 +91,33 @@ test('cancelTool dan killThread dengan withTools', async () => {
   assert.deepEqual(lastArgs(), ['cli', 'act', 'kill_thread', 'id=abc', '--json']);
 });
 
+test('approveRequest tanpa request mengambil id dari waiting <thread>', async () => {
+  const calls = [];
+  const runner = async (exe, args) => {
+    calls.push(args);
+    if (args.includes('waiting')) {
+      return { code: 0, stdout: JSON.stringify({ question: null, approval: { id: 'apr1' }, threads: ['t1'], requests: [] }), stderr: '', timedOut: false };
+    }
+    return { code: 0, stdout: JSON.stringify({ done: 'Approved' }), stderr: '', timedOut: false };
+  };
+  const h = new Harness(new RiverPilot({ exe: '/fake/river-pilot', config: { ...DEFAULT_CONFIG }, runner }));
+  await h.approveRequest('t1', { allow: true });
+  assert.deepEqual(calls[0], ['cli', 'backend', 'waiting', 'threadId=t1', '--json']);
+  assert.deepEqual(calls[1], ['cli', 'act', 'approve', 'id=t1', 'allow:=true', 'request=apr1', '--json']);
+
+  // tanpa permintaan tertunda → kode 64 dengan pesan jelas, act approve tidak dipanggil
+  let actCalls = 0;
+  const runner2 = async (exe, args) => {
+    if (args[1] === 'act') actCalls += 1;
+    return { code: 0, stdout: JSON.stringify({ question: null, approval: null, requests: [] }), stderr: '', timedOut: false };
+  };
+  const h2 = new Harness(new RiverPilot({ exe: '/fake/river-pilot', config: { ...DEFAULT_CONFIG }, runner: runner2 }));
+  const res = await h2.approveRequest('t1');
+  assert.equal(res.code, EXIT.USAGE);
+  assert.match(res.stderr, /tidak ada permintaan tool call tertunda/);
+  assert.equal(actCalls, 0);
+});
+
 test('answer dengan pilihan, teks, atau answers JSON', async () => {
   const { harness, lastArgs } = makeHarness('{}');
   await harness.answer('abc', { question: 'q1', text: 'ya', choose: ['Adopt', 'Lanjut'] });

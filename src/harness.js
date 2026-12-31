@@ -5,6 +5,7 @@
 // CLI, sehingga pemakaian dari API identik dengan pemakaian harness:
 
 import { fieldArgs } from './format.js';
+import { EXIT } from './errors.js';
 
 export class Harness {
   constructor(client) {
@@ -208,10 +209,32 @@ export class Harness {
   }
 
   // --------------------------------------------- kendali tool call & persetujuan -- //
-  /** Izinkan/tolak permintaan tool call sebuah thread (act approve). */
-  approveRequest(thread, { request, allow = true } = {}) {
-    const fields = { id: String(thread), allow: Boolean(allow) };
-    if (request) fields.request = String(request);
+  /**
+   * Izinkan/tolak permintaan tool call sebuah thread (act approve).
+   * Tanpa `request`, id permintaan diambil dulu dari `waiting <thread>` (approval/requests).
+   */
+  async approveRequest(thread, { request, allow = true } = {}) {
+    let requestId = request ? String(request) : '';
+    if (!requestId) {
+      const pending = await this.waiting(thread);
+      const approval = pending.json?.approval ?? null;
+      const requests = Array.isArray(pending.json?.requests) ? pending.json.requests : [];
+      const first = requests[0];
+      const found = approval?.id ?? approval?.request ?? (typeof first === 'string' ? first : first?.id ?? first?.request);
+      if (found) requestId = String(found);
+    }
+    if (!requestId) {
+      return {
+        code: EXIT.USAGE,
+        signal: null,
+        stdout: '',
+        stderr: 'rp: tidak ada permintaan tool call tertunda di thread ini; sertakan --request <id> (lihat `rp waiting <thread>` atau `rp needs`)\n',
+        json: null,
+        ok: false,
+        timedOut: false,
+      };
+    }
+    const fields = { id: String(thread), allow: Boolean(allow), request: requestId };
     return this.act('approve', fields);
   }
 

@@ -60,7 +60,7 @@ rp new "Perbaiki bug X" --title "Bug X" --cwd C:\.data\PROJECT\Sismart --model r
 rp effort e3863cc5 high
 rp model e3863cc5 --model river/moonshotai/Kimi-K3.1-Pro --effort max
 rp approve-request e3863cc5 --request req_abc          # izinkan tool call
-rp approve-request e3863cc5 --request req_abc --deny    # tolak
+rp approve-request e3863cc5 --deny                     # tolak permintaan tertunda di thread itu (id diambil dari `rp waiting`)
 rp cancel-tool e3863cc5 --call call_123
 rp kill e3863cc5 --with-tools
 rp needs
@@ -256,10 +256,10 @@ src/views.js     tampilan tabel/warna
 src/format.js    pemformatan murni (waktu, durasi, fields act)
 src/proc.js      eksekusi proses anak (timeout, stdin, lintas OS)
 scripts/install.mjs  pemasang PATH (Windows / Linux / macOS)
-tests/           node:test — rp.test.js (27) + gateway.test.js (16)
+tests/           node:test — rp.test.js (28) + gateway.test.js (16)
 ```
 
 ```bash
-npm test        # node --test tests/rp.test.js tests/gateway.test.js → 43 lulus
+npm test        # node --test tests/rp.test.js tests/gateway.test.js → 44 lulus
 npm run doctor  # cek exe, config, daemon, Chief of Staff, model
 ```
