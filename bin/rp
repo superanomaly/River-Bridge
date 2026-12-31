@@ -1,0 +1,3 @@
+#!/bin/sh
+# rp — pembungkus POSIX agar folder bin ini bisa langsung masuk PATH.
+exec node "$(dirname "$0")/rp.js" "$@"

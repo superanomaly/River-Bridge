@@ -1,6 +1,4 @@
-__pycache__/
-*.pyc
-.venv/
-venv/
-*.egg-info/
+node_modules/
+npm-debug.log*
 .DS_Store
+*.log

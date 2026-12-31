@@ -1,0 +1,478 @@
+// Permukaan API yang bentuknya sama dengan tool harness River Pilot.
+//
+// Setiap fungsi di sini memanggil `river-pilot cli ... --json` (atau `daemon`) dan
+// mengembalikan Result { code, stdout, stderr, json, ok } — kode keluar sama dengan
+// CLI, sehingga pemakaian dari API identik dengan pemakaian harness:
+
+import { fieldArgs } from './format.js';
+
+export class Harness {
+  constructor(client) {
+    this.client = client;
+  }
+
+  // ------------------------------------------------------------------ inti -- //
+  /** `river-pilot cli <args...> --json` mentah. */
+  cli(args, options) {
+    return this.client.cli(args, options);
+  }
+
+  /** `river-pilot daemon <args...>`. */
+  daemon(args) {
+    return this.client.daemon(args);
+  }
+
+  /** `river-pilot cli act <name> k=v k:=json ...` */
+  act(name, fields = {}) {
+    return this.client.cli(['act', String(name), ...fieldArgs(fields)]);
+  }
+
+  /** `river-pilot cli workflow <op> [--thread <id>] k=v ...` */
+  workflow(op, fields = {}, { thread } = {}) {
+    const args = ['workflow', String(op)];
+    if (thread) args.push('--thread', String(thread));
+    args.push(...fieldArgs(fields));
+    return this.client.cli(args);
+  }
+
+  /** `river-pilot cli backend <method> k=v ...` */
+  backend(method, fields = {}) {
+    return this.client.cli(['backend', String(method), ...fieldArgs(fields)]);
+  }
+
+  /** `river-pilot cli call` — panggilan sesi mentah; request berupa objek JSON. */
+  call(request) {
+    return this.client.cli(['call', '-'], { input: JSON.stringify(request) });
+  }
+
+  /** Argumen mentah ke `river-pilot cli` (tanpa --json otomatis bila `json:false`). */
+  raw(args, { json = true, input } = {}) {
+    return this.client.cli(args, { json, input });
+  }
+
+  // ---------------------------------------------------------------- state -- //
+  /** Seperti tool `state`: seluruh state + percakapan (backend state). */
+  state() {
+    return this.backend('state');
+  }
+
+  /** `thread list` dengan filter, seperti `state { filter }`. */
+  threadList({ warp, placement, status, unread = false, needsHuman = false } = {}) {
+    const args = ['thread', 'list'];
+    if (warp) args.push('--warp', String(warp));
+    if (placement) args.push('--placement', String(placement));
+    if (status) args.push('--status', String(status));
+    if (unread) args.push('--unread');
+    if (needsHuman) args.push('--needs-human');
+    return this.client.cli(args);
+  }
+
+  /** `thread show <id> [--messages N]` */
+  threadShow(id, { messages } = {}) {
+    const args = ['thread', 'show', String(id)];
+    if (messages !== undefined && messages !== null) args.push('--messages', String(messages));
+    return this.client.cli(args);
+  }
+
+  /**
+   * Seperti tool `read_thread`.
+   * view='records' (bawaan) → `thread show` (state + pesan terakhir)
+   * view='state'           → `backend state` (state seluruh thread; cari id yang diminta)
+   * view='transcript'      → `call {"request":"transcript_page","threadId":...,"before":...}`
+   */
+  readThread({ id, view = 'records', before, messages } = {}) {
+    const threadId = id === undefined || id === null ? '' : String(id);
+    if (view === 'transcript') {
+      if (!threadId) return Promise.reject(new Error('readThread: view=transcript membutuhkan id'));
+      const request = { request: 'transcript_page', threadId };
+      if (before !== undefined && before !== null) request.before = Number(before);
+      return this.call(request);
+    }
+    if (view === 'state') return this.state();
+    if (!threadId) return Promise.reject(new Error('readThread: id wajib diisi'));
+    return this.threadShow(threadId, { messages });
+  }
+
+  /** Transkrip lengkap satu halaman. */
+  transcript(threadId, { before } = {}) {
+    const request = { request: 'transcript_page', threadId: String(threadId) };
+    if (before !== undefined && before !== null) request.before = Number(before);
+    return this.call(request);
+  }
+
+  // -------------------------------------------------------------- percakapan -- //
+  /** Pesan terakhir Chief of Staff (seperti `chief` tanpa argumen). */
+  chiefLatest() {
+    return this.client.cli(['chief']);
+  }
+
+  /** Kirim pesan ke Chief of Staff; `--wait` bawaan agar perilakunya sama dengan harness. */
+  chiefSay(message, { wait = true, timeoutSecs, thread, key } = {}) {
+    const text = message === undefined || message === null || message === '' ? '-' : String(message);
+    const args = ['chief', text];
+    if (thread) args.push('--thread', String(thread));
+    if (key) args.push('--key', String(key));
+    if (wait) {
+      const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
+      args.push('--wait', '--timeout', String(limit));
+    }
+    return this.client.cli(args, { input: text === '-' ? undefined : undefined });
+  }
+
+  // ----------------------------------------------------------------- thread -- //
+  create(message, { cwd, title, model, effort, worktree, branch, key, wait, timeoutSecs, host, flags, target } = {}) {
+    const text = message === undefined || message === null || message === '' ? '-' : String(message);
+    const args = ['thread', 'new', text];
+    if (host) args.push('--host', String(host));
+    if (cwd) args.push('--cwd', String(cwd));
+    if (title) args.push('--title', String(title));
+    if (model) args.push('--model', String(model));
+    if (effort) args.push('--effort', String(effort));
+    if (worktree) args.push('--worktree');
+    if (branch) args.push('--branch', String(branch));
+    if (key) args.push('--key', String(key));
+    if (Array.isArray(flags)) for (const f of flags) args.push('--flag', String(f));
+    if (wait) {
+      const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
+      args.push('--wait', '--timeout', String(limit));
+    }
+    return this.client.cli(args);
+  }
+
+  send(thread, message, { steer = false, wait = false, key, timeoutSecs } = {}) {
+    const text = message === undefined || message === null || message === '' ? '-' : String(message);
+    const args = ['thread', 'send', String(thread), text];
+    if (steer) args.push('--steer');
+    if (key) args.push('--key', String(key));
+    if (wait) {
+      const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
+      args.push('--wait', '--timeout', String(limit));
+    }
+    return this.client.cli(args);
+  }
+
+  wait(thread, request, { timeoutSecs } = {}) {
+    const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
+    return this.client.cli(['thread', 'wait', String(thread), String(request), '--timeout', String(limit)]);
+  }
+
+  stop(thread) {
+    return this.client.cli(['thread', 'stop', String(thread)]);
+  }
+
+  move(thread, placement, { warp } = {}) {
+    const args = ['thread', 'move', String(thread)];
+    if (placement) args.push(String(placement));
+    if (warp) args.push('--warp', String(warp));
+    return this.client.cli(args);
+  }
+
+  rename(thread, title) {
+    return this.client.cli(['thread', 'rename', String(thread), String(title)]);
+  }
+
+  flag(thread, flagName, { on = true } = {}) {
+    const args = ['thread', 'flag', String(thread), String(flagName)];
+    if (on === false) args.push('--off');
+    return this.client.cli(args);
+  }
+
+  // ---------------------------------------------------- kendali model & reasoning -- //
+  /** Daftar model + effort (level reasoning) yang diizinkan + provider/akun. */
+  models() {
+    return this.backend('models');
+  }
+
+  /** Rute model aktif untuk akun ini (provider, baseUrl, api, auth, account). */
+  modelRoute() {
+    return this.backend('model_route');
+  }
+
+  /** Atur model dan/atau reasoning effort sebuah thread (act set_model). */
+  async setModel(thread, { model, effort } = {}) {
+    let modelValue = model ? String(model) : '';
+    let effortValue = effort ? String(effort) : '';
+    if (!modelValue || !effortValue) {
+      // `act set_model` mewajibkan model dan effort sekaligus: ambil yang sekarang untuk yang tidak diisi.
+      const current = await this.threadShow(thread, { messages: 0 });
+      const t = current.json?.thread ?? {};
+      if (!modelValue) modelValue = String(t.model ?? '');
+      if (!effortValue) effortValue = String(t.effort ?? '');
+      if (!modelValue) {
+        return { code: current.code || 1, ok: false, json: current.json, stdout: current.stdout, stderr: `${current.stderr}rp: model thread tidak diketahui; berikan --model` };
+      }
+    }
+    const fields = { id: String(thread), model: modelValue };
+    if (effortValue) fields.effort = effortValue;
+    return this.act('set_model', fields);
+  }
+
+  // --------------------------------------------- kendali tool call & persetujuan -- //
+  /** Izinkan/tolak permintaan tool call sebuah thread (act approve). */
+  approveRequest(thread, { request, allow = true } = {}) {
+    const fields = { id: String(thread), allow: Boolean(allow) };
+    if (request) fields.request = String(request);
+    return this.act('approve', fields);
+  }
+
+  /** Batalkan tool call yang sedang berjalan (act cancel_tool). */
+  cancelTool(thread, call) {
+    return this.act('cancel_tool', { id: String(thread), call: String(call) });
+  }
+
+  /** Hentikan thread; dengan withTools juga membunuh tool call-nya (act kill_thread[_and_tools]). */
+  killThread(thread, { withTools = false } = {}) {
+    return this.act(withTools ? 'kill_thread_and_tools' : 'kill_thread', { id: String(thread) });
+  }
+
+  resume(thread, request) {
+    const fields = { id: String(thread) };
+    if (request) fields.request = String(request);
+    return this.act('resume', fields);
+  }
+
+  sendQueued(thread, request) {
+    return this.act('send_queued', { id: String(thread), request: String(request) });
+  }
+
+  editQueued(thread, request, prompt) {
+    return this.act('edit_queued', { id: String(thread), request: String(request), prompt: String(prompt) });
+  }
+
+  deleteQueued(thread, request) {
+    return this.act('delete_queued', { id: String(thread), request: String(request) });
+  }
+
+  // -------------------------------------------------------------- kepemilikan -- //
+  setTitle(thread, title) {
+    return this.act('set_title', { id: String(thread), title: String(title) });
+  }
+
+  setInstructions(thread, instructions) {
+    return this.act('set_instructions', { id: String(thread), instructions: String(instructions) });
+  }
+
+  setPlacement(thread, placement) {
+    return this.act('set_placement', { id: String(thread), placement: String(placement) });
+  }
+
+  setHold(thread, hold) {
+    return this.act('set_hold', { id: String(thread), hold: String(hold) });
+  }
+
+  setUnread(thread, unread = true) {
+    return this.act('set_unread', { id: String(thread), unread: Boolean(unread) });
+  }
+
+  setPersistent(thread, { tickSecs } = {}) {
+    const fields = { id: String(thread), persistent: tickSecs ? { tickSecs: Number(tickSecs) } : false };
+    return this.act('set_persistent', fields);
+  }
+
+  setDelegate(thread, delegate = true) {
+    return this.act('set_delegate', { id: String(thread), delegate: Boolean(delegate) });
+  }
+
+  setReportsTo(thread, parent) {
+    return this.act('set_reports_to', { id: String(thread), thread: String(parent) });
+  }
+
+  makeIndependent(thread) {
+    return this.act('make_independent', { id: String(thread) });
+  }
+
+  finishDelegation(thread) {
+    return this.act('finish_delegation', { id: String(thread) });
+  }
+
+  assignWarp(thread, warp) {
+    return this.act('assign_warp', { id: String(thread), warp: String(warp) });
+  }
+
+  forkThread(thread) {
+    return this.act('fork_thread', { id: String(thread) });
+  }
+
+  closeThread(thread) {
+    return this.act('close_thread', { id: String(thread) });
+  }
+
+  deleteThread(thread) {
+    return this.act('delete_thread', { id: String(thread) });
+  }
+
+  moveThread(thread, position) {
+    return this.act('move_thread', { id: String(thread), position: Number(position) });
+  }
+
+  stopAll({ includeActing = false } = {}) {
+    return this.act('stop_all', { include_acting: Boolean(includeActing) });
+  }
+
+  resumeAll() {
+    return this.act('resume_all', {});
+  }
+
+  // ----------------------------------------------------------------- warp -- //
+  warps() {
+    return this.client.cli(['warps']);
+  }
+
+  createWarp(name) {
+    return this.act('create_warp', { name: String(name) });
+  }
+
+  renameWarp(warp, name) {
+    return this.act('update_warp', { warp: String(warp), name: String(name) });
+  }
+
+  deleteWarp(warp) {
+    return this.act('delete_warp', { warp: String(warp) });
+  }
+
+  // ------------------------------------------------------------- Needs you -- //
+  needs() {
+    return this.client.cli(['needs']);
+  }
+
+  answer(thread, { question, text, choose, skip = false, answers } = {}) {
+    const args = ['answer', String(thread)];
+    if (question) args.push('--question', String(question));
+    if (answers !== undefined) args.push('--answers', typeof answers === 'string' ? answers : JSON.stringify(answers));
+    else {
+      if (text !== undefined && text !== null) args.push('--text', String(text));
+      if (Array.isArray(choose)) for (const c of choose) args.push('--choose', String(c));
+      else if (typeof choose === 'string') args.push('--choose', choose);
+      if (skip) args.push('--skip');
+    }
+    return this.client.cli(args);
+  }
+
+  approvePending(thread, { approval, deny = false } = {}) {
+    const args = ['approve', String(thread)];
+    if (approval) args.push('--approval', String(approval));
+    if (deny) args.push('--deny');
+    return this.client.cli(args);
+  }
+
+  // ------------------------------------------------------------ papan & info -- //
+  board({ limit } = {}) {
+    const args = ['board'];
+    if (limit) args.push('--limit', String(limit));
+    return this.client.cli(args);
+  }
+
+  search(query) {
+    return this.client.cli(['search', String(query)]);
+  }
+
+  context(thread) {
+    return this.backend('context', { threadId: String(thread) });
+  }
+
+  history(thread) {
+    return this.backend('history', { threadId: String(thread) });
+  }
+
+  waiting(thread) {
+    return this.backend('waiting', { threadId: String(thread) });
+  }
+
+  searchThreads(query, { limit } = {}) {
+    const fields = { query: String(query) };
+    if (limit) fields.limit = Number(limit);
+    return this.backend('search_threads', fields);
+  }
+
+  daily() {
+    return this.backend('daily');
+  }
+
+  // --------------------------------------------------------------- host & runtime -- //
+  hosts() {
+    return this.client.cli(['hosts']);
+  }
+
+  targets() {
+    return this.client.cli(['target', 'list']);
+  }
+
+  addTarget(name, { ssh, socket } = {}) {
+    const args = ['target', 'add', String(name)];
+    if (ssh) args.push('--ssh', String(ssh));
+    if (socket) args.push('--socket', String(socket));
+    return this.client.cli(args);
+  }
+
+  removeTarget(name) {
+    return this.client.cli(['target', 'remove', String(name)]);
+  }
+
+  daemonStatus() {
+    return this.client.daemon(['status']);
+  }
+
+  /** Jalankan perintah di host (atau host ini) — stdout/stderr diteruskan mentah. */
+  exec({ host, stdin = false, timeoutSecs, command, input } = {}) {
+    const args = ['exec'];
+    if (host) args.push('--host', String(host));
+    if (stdin) args.push('-i');
+    if (timeoutSecs) args.push('--timeout', String(timeoutSecs));
+    args.push('--', ...(Array.isArray(command) ? command.map(String) : [String(command)]));
+    return this.client.cli(args, { json: false, input });
+  }
+
+  skill({ memory = false } = {}) {
+    const args = ['skill'];
+    if (memory) args.push('--memory');
+    return this.client.cli(args, { json: false });
+  }
+
+  setup(destination) {
+    return this.client.cli(['setup', String(destination)], { json: false });
+  }
+}
+
+/** Tabel padanan tool harness → perintah rp / metode API (dipakai `rp api`). */
+export const HARNESS_MAP = Object.freeze([
+  ['state', 'rp raw backend state', 'harness.state()'],
+  ['read_thread { view: "records" }', 'rp show <id> [-m N]', 'harness.readThread({ id, view: "records" })'],
+  ['read_thread { view: "state" }', 'rp raw backend state', 'harness.readThread({ id, view: "state" })'],
+  ['read_thread { view: "transcript" }', 'rp transcript <id> [--before N]', 'harness.readThread({ id, view: "transcript", before })'],
+  ['(thread list)', 'rp threads [filter]', 'harness.threadList(filter)'],
+  ['thread new', 'rp new <pesan> [--model --effort --cwd ...]', 'harness.create(message, opts)'],
+  ['thread send', 'rp send <thread> <pesan> [--steer --wait --key]', 'harness.send(thread, message, opts)'],
+  ['thread wait', 'rp wait <thread> <request>', 'harness.wait(thread, request, opts)'],
+  ['thread stop', 'rp stop <thread>', 'harness.stop(thread)'],
+  ['thread move', 'rp move <thread> [active|backlog|retired] [--warp W]', 'harness.move(thread, placement, opts)'],
+  ['thread rename', 'rp rename <thread> <judul>', 'harness.rename(thread, title)'],
+  ['thread flag', 'rp flag <thread> <flag> [--off]', 'harness.flag(thread, flag, opts)'],
+  ['chief (latest)', 'rp last [-n N]', 'harness.chiefLatest()'],
+  ['chief "halo" (wait)', 'rp say "halo"', 'harness.chiefSay("halo", { wait: true })'],
+  ['needs', 'rp needs', 'harness.needs()'],
+  ['answer_question', 'rp answer <thread> --question <id> --text ...', 'harness.answer(thread, opts)'],
+  ['needs (approval)', 'rp approve <thread> [--approval id] [--deny]', 'harness.approvePending(thread, opts)'],
+  ['warp list', 'rp warps', 'harness.warps()'],
+  ['warp create', 'rp warp create <nama>', 'harness.createWarp(name)'],
+  ['warp assign', 'rp warp assign <thread> <warp>', 'harness.assignWarp(thread, warp)'],
+  ['board list', 'rp board [--events N]', 'harness.board()'],
+  ['models', 'rp models', 'harness.models()'],
+  ['model_route', 'rp model-route', 'harness.modelRoute()'],
+  ['set model/effort', 'rp model <thread> [--model M] [--effort E|effort <thread> <level>]', 'harness.setModel(thread, { model, effort })'],
+  ['approve tool (act)', 'rp approve-request <thread> [--request id] [--deny]', 'harness.approveRequest(thread, { request, allow })'],
+  ['cancel_tool', 'rp cancel-tool <thread> --call <id>', 'harness.cancelTool(thread, call)'],
+  ['kill thread', 'rp kill <thread> [--with-tools]', 'harness.killThread(thread, { withTools })'],
+  ['hosts', 'rp hosts', 'harness.hosts()'],
+  ['targets', 'rp targets', 'harness.targets()'],
+  ['daemon status', 'rp daemon status  (ringkasan: rp status / rp runtime)', 'harness.daemonStatus()'],
+  ['search', 'rp search "<kata>"', 'harness.search(query)'],
+  ['context', 'rp context <thread>', 'harness.context(thread)'],
+  ['history', 'rp history <thread>', 'harness.history(thread)'],
+  ['waiting', 'rp waiting <thread>', 'harness.waiting(thread)'],
+  ['exec', 'rp exec [--host H] [--stdin] -- <perintah>', 'harness.exec({ host, stdin, command })'],
+  ['act', 'rp act <nama> k=v k:=json ...', 'harness.act(name, fields)'],
+  ['workflow', 'rp workflow <op> [--thread T] k=v ...', 'harness.workflow(op, fields, { thread })'],
+  ['backend', 'rp backend <method> k=v ...', 'harness.backend(method, fields)'],
+  ['call (raw session)', 'rp call <json | ->', 'harness.call(request)'],
+  ['raw CLI', 'rp raw <args...>', 'harness.raw(args)'],
+]);

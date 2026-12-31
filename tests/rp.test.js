@@ -1,0 +1,208 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { RiverPilot, EXIT } from '../src/client.js';
+import { Harness } from '../src/harness.js';
+import { loadConfig, DEFAULT_CONFIG, findExe } from '../src/config.js';
+import * as fmt from '../src/format.js';
+
+function makeHarness(stdout = '{}', { code = 0, stderr = '' } = {}) {
+  const calls = [];
+  const runner = async (exe, args, opts) => {
+    calls.push({ exe, args, opts });
+    return { code, stdout, stderr, timedOut: false };
+  };
+  const client = new RiverPilot({ exe: '/fake/river-pilot', config: { ...DEFAULT_CONFIG }, runner });
+  const harness = new Harness(client);
+  return { harness, client, calls, lastArgs: () => calls[calls.length - 1].args };
+}
+
+test('client memakai exe yang diberikan dan menambahkan --json', async () => {
+  const { harness, calls } = makeHarness('[]');
+  await harness.threadList({});
+  assert.equal(calls[0].exe, '/fake/river-pilot');
+  assert.deepEqual(calls[0].args, ['cli', 'thread', 'list', '--json']);
+});
+
+test('threadList meneruskan filter sebagai flag', async () => {
+  const { harness, lastArgs } = makeHarness('[]');
+  await harness.threadList({ warp: 'Staff', status: 'running', placement: 'active', unread: true, needsHuman: true });
+  assert.deepEqual(lastArgs(), [
+    'cli', 'thread', 'list', '--warp', 'Staff', '--placement', 'active', '--status', 'running', '--unread', '--needs-human', '--json',
+  ]);
+});
+
+test('create meneruskan model, effort, worktree, branch, key, wait', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.create('kerjakan X', { model: 'river/m', effort: 'high', worktree: true, branch: 'feat/x', key: 'k1', wait: true, timeoutSecs: 120, title: 'T' });
+  assert.deepEqual(lastArgs(), [
+    'cli', 'thread', 'new', 'kerjakan X', '--title', 'T', '--model', 'river/m', '--effort', 'high', '--worktree', '--branch', 'feat/x', '--key', 'k1', '--wait', '--timeout', '120', '--json',
+  ]);
+});
+
+test('send dengan steer, key, dan wait', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.send('abc', 'halo', { steer: true, key: 'k', wait: true, timeoutSecs: 30 });
+  assert.deepEqual(lastArgs(), ['cli', 'thread', 'send', 'abc', 'halo', '--steer', '--key', 'k', '--wait', '--timeout', '30', '--json']);
+});
+
+test('wait meneruskan timeout', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.wait('abc', 'req1', { timeoutSecs: 45 });
+  assert.deepEqual(lastArgs(), ['cli', 'thread', 'wait', 'abc', 'req1', '--timeout', '45', '--json']);
+});
+
+test('setModel dengan effort saja mengambil model saat ini lewat thread show', async () => {
+  const calls = [];
+  const runner = async (exe, args) => {
+    calls.push(args);
+    if (args.includes('show')) {
+      return { code: 0, stdout: JSON.stringify({ thread: { id: 'abc', model: 'river/m', effort: 'low' }, messages: [] }), stderr: '', timedOut: false };
+    }
+    return { code: 0, stdout: '{}', stderr: '', timedOut: false };
+  };
+  const client = new RiverPilot({ exe: '/fake/river-pilot', config: { ...DEFAULT_CONFIG }, runner });
+  const harness = new Harness(client);
+  const res = await harness.setModel('abc', { effort: 'max' });
+  assert.equal(res.ok, true);
+  assert.deepEqual(calls[0], ['cli', 'thread', 'show', 'abc', '--messages', '0', '--json']);
+  assert.deepEqual(calls[1], ['cli', 'act', 'set_model', 'id=abc', 'model=river/m', 'effort=max', '--json']);
+});
+
+test('setModel memakai act set_model dengan effort', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.setModel('abc', { model: 'river/kimi', effort: 'max' });
+  assert.deepEqual(lastArgs(), ['cli', 'act', 'set_model', 'id=abc', 'model=river/kimi', 'effort=max', '--json']);
+});
+
+test('approveRequest memakai act approve dengan allow boolean JSON', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.approveRequest('abc', { request: 'req9', allow: false });
+  assert.deepEqual(lastArgs(), ['cli', 'act', 'approve', 'id=abc', 'allow:=false', 'request=req9', '--json']);
+});
+
+test('cancelTool dan killThread dengan withTools', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.cancelTool('abc', 'call1');
+  assert.deepEqual(lastArgs(), ['cli', 'act', 'cancel_tool', 'id=abc', 'call=call1', '--json']);
+  await harness.killThread('abc', { withTools: true });
+  assert.deepEqual(lastArgs(), ['cli', 'act', 'kill_thread_and_tools', 'id=abc', '--json']);
+  await harness.killThread('abc');
+  assert.deepEqual(lastArgs(), ['cli', 'act', 'kill_thread', 'id=abc', '--json']);
+});
+
+test('answer dengan pilihan, teks, atau answers JSON', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.answer('abc', { question: 'q1', text: 'ya', choose: ['Adopt', 'Lanjut'] });
+  assert.deepEqual(lastArgs(), ['cli', 'answer', 'abc', '--question', 'q1', '--text', 'ya', '--choose', 'Adopt', '--choose', 'Lanjut', '--json']);
+  await harness.answer('abc', { answers: { q1: { selected: ['Adopt'], text: '' } } });
+  assert.equal(lastArgs()[3], '--answers');
+  assert.ok(lastArgs()[4].startsWith('{"q1"'));
+});
+
+test('approvePending dengan deny', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.approvePending('abc', { approval: 'a1', deny: true });
+  assert.deepEqual(lastArgs(), ['cli', 'approve', 'abc', '--approval', 'a1', '--deny', '--json']);
+});
+
+test('chiefSay menambahkan --wait dan timeout', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.chiefSay('halo', { wait: true, timeoutSecs: 90 });
+  assert.deepEqual(lastArgs(), ['cli', 'chief', 'halo', '--wait', '--timeout', '90', '--json']);
+  await harness.chiefSay('halo', { wait: false });
+  assert.deepEqual(lastArgs(), ['cli', 'chief', 'halo', '--json']);
+});
+
+test('readThread view transcript memakai call via stdin JSON', async () => {
+  const { harness, calls } = makeHarness('{}');
+  await harness.readThread({ id: 'abc', view: 'transcript', before: 42 });
+  const args = calls[0].args;
+  assert.deepEqual(args.slice(0, 3), ['cli', 'call', '-']);
+  assert.ok(args.includes('--json'));
+  assert.deepEqual(JSON.parse(calls[0].opts.input), { request: 'transcript_page', threadId: 'abc', before: 42 });
+});
+
+test('readThread view state memakai backend state; records memakai thread show', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.readThread({ id: 'abc', view: 'state' });
+  assert.deepEqual(lastArgs(), ['cli', 'backend', 'state', '--json']);
+  await harness.readThread({ id: 'abc', view: 'records', messages: 5 });
+  assert.deepEqual(lastArgs(), ['cli', 'thread', 'show', 'abc', '--messages', '5', '--json']);
+});
+
+test('models, modelRoute, context, history, waiting memakai backend', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.models();
+  assert.deepEqual(lastArgs(), ['cli', 'backend', 'models', '--json']);
+  await harness.modelRoute();
+  assert.deepEqual(lastArgs(), ['cli', 'backend', 'model_route', '--json']);
+  await harness.context('abc');
+  assert.deepEqual(lastArgs(), ['cli', 'backend', 'context', 'threadId=abc', '--json']);
+  await harness.history('abc');
+  assert.deepEqual(lastArgs(), ['cli', 'backend', 'history', 'threadId=abc', '--json']);
+  await harness.waiting('abc');
+  assert.deepEqual(lastArgs(), ['cli', 'backend', 'waiting', 'threadId=abc', '--json']);
+});
+
+test('workflow meneruskan --thread dan fields', async () => {
+  const { harness, lastArgs } = makeHarness('{}');
+  await harness.workflow('plans', { limit: 3 }, { thread: 'abc' });
+  assert.deepEqual(lastArgs(), ['cli', 'workflow', 'plans', '--thread', 'abc', 'limit:=3', '--json']);
+});
+
+test('board dengan limit', async () => {
+  const { harness, lastArgs } = makeHarness('[]');
+  await harness.board({ limit: 5 });
+  assert.deepEqual(lastArgs(), ['cli', 'board', '--limit', '5', '--json']);
+});
+
+test('kode keluar CLI diteruskan apa adanya', async () => {
+  for (const code of [0, 1, 2, 3, 64, 69, 70]) {
+    const { harness } = makeHarness('{}', { code });
+    const res = await harness.threadList({});
+    assert.equal(res.code, code, `kode ${code}`);
+    assert.equal(res.ok, code === 0);
+  }
+});
+
+test('EXIT memuat kode yang sama dengan CLI', () => {
+  assert.deepEqual(EXIT, { OK: 0, FAIL: 1, NEEDS_YOU: 2, STILL_RUNNING: 3, USAGE: 64, UNREACHABLE: 69, REFUSED: 70 });
+});
+
+test('tanpa exe: hasil 69 dan eksekutor tidak dipanggil', async () => {
+  const client = new RiverPilot({ exe: null, config: { ...DEFAULT_CONFIG }, env: { PATH: '' }, platform: 'linux' });
+  // findExe bisa saja menemukan /usr/bin/river-pilot di mesin nyata; paksa kosong
+  client.exe = null;
+  const res = await client.cli(['thread', 'list']);
+  assert.equal(res.code, EXIT.UNREACHABLE);
+  assert.match(res.stderr, /tidak ditemukan/);
+});
+
+test('config default dan pembacaan dari path sementara', () => {
+  const tmp = process.env.TMPDIR || process.env.TEMP || '/tmp';
+  const file = `${tmp}/rp_test_config_${Date.now()}.json`;
+  const loaded = loadConfig({ RP_CONFIG: file }, process.platform);
+  assert.equal(loaded.exists, false);
+  assert.deepEqual(loaded.config, { ...DEFAULT_CONFIG });
+});
+
+test('findExe menghormati RP_EXE dan PATH non-Windows', () => {
+  const tmp = process.env.TMPDIR || process.env.TEMP || '/tmp';
+  const found = findExe({ config: { exe: '' }, env: { RP_EXE: process.execPath }, platform: 'linux' });
+  assert.equal(found, process.execPath);
+  const none = findExe({ config: { exe: '', timeoutSecs: 600 }, env: { PATH: '' }, platform: 'linux' });
+  assert.equal(none, null);
+});
+
+test('format: waktu, durasi, clip, fieldArgs', () => {
+  const now = new Date('2026-12-31T10:00:00Z');
+  assert.equal(fmt.fmtRelative('2026-12-31T09:59:40Z', now), 'baru saja');
+  assert.equal(fmt.fmtRelative('2026-12-31T09:50:00Z', now), '10 mnt lalu');
+  assert.equal(fmt.fmtDuration(0), '0 dtk');
+  assert.equal(fmt.fmtDuration(3660), '1 j 1 mnt');
+  assert.equal(fmt.fmtDuration(90061), '1 hr 1 j 1 mnt');
+  assert.equal(fmt.clip('abcdef', 4), 'abc…');
+  assert.deepEqual(fmt.fieldArgs({ a: 'x', b: 2, c: true, d: { k: 1 } }), ['a=x', 'b:=2', 'c:=true', 'd:={"k":1}']);
+  assert.equal(fmt.stripAnsi('\x1b[31mhi\x1b[0m'), 'hi');
+});
