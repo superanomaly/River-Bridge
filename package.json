@@ -48,5 +48,13 @@
     "openai-compatible"
   ],
   "author": "Superdev",
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/superanomaly/River-Bridge.git"
+  },
+  "homepage": "https://github.com/superanomaly/River-Bridge#readme",
+  "bugs": {
+    "url": "https://github.com/superanomaly/River-Bridge/issues"
+  }
 }
