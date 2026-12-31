@@ -1,4 +1,3 @@
-// Pabrik kecil agar pemakaian API konsisten.
 import { RiverPilot } from './client.js';
 import { Harness } from './harness.js';
 

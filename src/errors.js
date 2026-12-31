@@ -1,4 +1,3 @@
-// Kode keluar yang sama dengan `river-pilot cli`, agar `rp` bisa dirantai di skrip.
 export const EXIT = Object.freeze({
   OK: 0,
   FAIL: 1,

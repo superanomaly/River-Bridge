@@ -1,6 +1,22 @@
-// Tampilan manusiawi untuk keluaran JSON River Pilot. Semua fungsi menerima `ink` (warna).
-
 import { clip, fmtTime, fmtRelative, fmtDuration, pick, asText, displayWidth } from './format.js';
+
+const ID_CHARS = 8;
+const TITLE_WIDTH = 40;
+const MODEL_WIDTH = 28;
+const MESSAGE_WIDTH = 160;
+const QUESTION_WIDTH = 80;
+const THREAD_TITLE_WIDTH = 50;
+const SEARCH_TITLE_WIDTH = 40;
+const SEARCH_SNIPPET_WIDTH = 140;
+const BOARD_SUMMARY_WIDTH = 100;
+const ACTOR_WIDTH = 22;
+const EVENT_KIND_WIDTH = 10;
+const SKILL_DESCRIPTION_WIDTH = 90;
+const MAX_LISTED_SKILLS = 40;
+const DEFAULT_TRANSCRIPT_LIMIT = 20;
+const DEFAULT_BOARD_EVENTS = 8;
+const COLUMN_SEPARATOR = '  ';
+const UNREAD_BADGE = '● belum dibaca';
 
 const STATUS_ICON = {
   running: '●',
@@ -40,7 +56,7 @@ export function table(rows, { ink, maxWidth = 0 } = {}) {
   const pad = (text, width) => text + ' '.repeat(Math.max(0, width - displayWidth(text)));
   const lines = rows.map((row) => {
     const cells = row.map((cell, i) => (i === row.length - 1 ? cell : pad(cell, widths[i])));
-    let line = cells.join('  ').replace(/\s+$/, '');
+    let line = cells.join(COLUMN_SEPARATOR).replace(/\s+$/, '');
     if (maxWidth > 0 && displayWidth(line) > maxWidth) line = clip(line, maxWidth);
     return line;
   });
@@ -52,14 +68,12 @@ function header(ink, ...cells) {
 }
 
 function id8(id) {
-  return String(id ?? '').slice(0, 8);
+  return String(id ?? '').slice(0, ID_CHARS);
 }
 
 function titleOf(item) {
   return pick(item, 'title', 'label', 'name') ?? '-';
 }
-
-// ------------------------------------------------------------------ threads -- //
 
 export function renderThreads(threads, { ink, now = new Date(), warpNames = null } = {}) {
   if (!Array.isArray(threads)) return '';
@@ -72,14 +86,14 @@ export function renderThreads(threads, { ink, now = new Date(), warpNames = null
     rows.push([
       '',
       statusCell(t.status, ink),
-      clip(titleOf(t), 40),
+      clip(titleOf(t), TITLE_WIDTH),
       warp,
       t.placement ?? '-',
       id8(t.id),
-      clip(String(t.model || '-').split('/').pop(), 28),
+      clip(String(t.model || '-').split('/').pop(), MODEL_WIDTH),
       t.effort ? ink.paint(String(t.effort), 'magenta') : '-',
       fmtRelative(t.lastMessage?.at ?? t.lastUsedAt, now),
-      ...(hasUnread ? [t.unread ? ink.paint('● belum dibaca', 'cyan') : ''] : []),
+      ...(hasUnread ? [t.unread ? ink.paint(UNREAD_BADGE, 'cyan') : ''] : []),
       ...(hasTools ? [t.runningTools > 0 ? ink.paint(String(t.runningTools), 'yellow') : ''] : []),
     ]);
   }
@@ -91,7 +105,7 @@ export function renderThreadDetail(data, { ink, now = new Date() } = {}) {
   const t = data.thread;
   const out = [];
   out.push(ink.paint(titleOf(t), 'bold'));
-  out.push(`  ${statusCell(t.status, ink)}  ${ink.paint(id8(t.id), 'gray')}${t.unread ? ink.paint('  ● belum dibaca', 'cyan') : ''}`);
+  out.push(`  ${statusCell(t.status, ink)}  ${ink.paint(id8(t.id), 'gray')}${t.unread ? ink.paint(`  ${UNREAD_BADGE}`, 'cyan') : ''}`);
   out.push(`  model     ${t.model || '-'}${t.effort ? `  effort ${ink.paint(String(t.effort), 'magenta')}` : ''}`);
   if (t.placement) out.push(`  place     ${t.placement}${t.warp ? ` · warp ${t.warp}` : ''}`);
   if (t.parent) out.push(`  parent    ${id8(t.parent)}`);
@@ -107,13 +121,11 @@ export function renderThreadDetail(data, { ink, now = new Date() } = {}) {
     out.push(ink.paint('PESAN TERAKHIR', 'bold', 'gray'));
     for (const m of messages) {
       const who = m.kind === 'user' ? ink.paint('anda', 'cyan') : ink.paint('thread', 'green');
-      out.push(`  ${ink.paint(fmtTime(m.at, now), 'gray')} ${who}  ${clip(String(m.text ?? '').replace(/\s+/g, ' '), 160)}`);
+      out.push(`  ${ink.paint(fmtTime(m.at, now), 'gray')} ${who}  ${clip(String(m.text ?? '').replace(/\s+/g, ' '), MESSAGE_WIDTH)}`);
     }
   }
   return out.join('\n');
 }
-
-// -------------------------------------------------------------------- needs -- //
 
 export function renderNeeds(needs, { ink, now = new Date() } = {}) {
   if (!Array.isArray(needs)) return '';
@@ -122,8 +134,8 @@ export function renderNeeds(needs, { ink, now = new Date() } = {}) {
   for (const n of needs) {
     const kind = n.kind ?? 'item';
     const badge = kind === 'approval' ? ink.paint('APPROVAL', 'magenta') : kind === 'decision' ? ink.paint('DECISION', 'yellow') : ink.paint('QUESTION', 'cyan');
-    out.push(`${badge}  ${ink.paint(clip(String(n.title ?? n.question ?? n.id ?? '?'), 80), 'bold')}`);
-    if (n.threadId) out.push(`  ${ink.paint('thread', 'gray')}  ${id8(n.threadId)}  ${clip(String(n.threadTitle ?? ''), 50)}`);
+    out.push(`${badge}  ${ink.paint(clip(String(n.title ?? n.question ?? n.id ?? '?'), QUESTION_WIDTH), 'bold')}`);
+    if (n.threadId) out.push(`  ${ink.paint('thread', 'gray')}  ${id8(n.threadId)}  ${clip(String(n.threadTitle ?? ''), THREAD_TITLE_WIDTH)}`);
     if (n.id) out.push(`  ${ink.paint('id', 'gray')}      ${n.id}`);
     if (n.questionId) out.push(`  ${ink.paint('tanya', 'gray')}   ${n.questionId}`);
     if (n.blockedOn || n.blocked_on) out.push(`  ${ink.paint('tunggu', 'gray')}  ${n.blockedOn ?? n.blocked_on}`);
@@ -133,8 +145,6 @@ export function renderNeeds(needs, { ink, now = new Date() } = {}) {
   }
   return out.join('\n').trimEnd();
 }
-
-// -------------------------------------------------------------------- warps -- //
 
 export function renderWarps(warps, { ink } = {}) {
   if (!Array.isArray(warps)) return '';
@@ -154,9 +164,7 @@ export function renderWarps(warps, { ink } = {}) {
   return table(rows, { ink });
 }
 
-// -------------------------------------------------------------------- board -- //
-
-export function renderBoard(entries, { ink, now = new Date(), events = 8 } = {}) {
+export function renderBoard(entries, { ink, now = new Date(), events = DEFAULT_BOARD_EVENTS } = {}) {
   if (!Array.isArray(entries)) return '';
   const out = [];
   for (const entry of entries) {
@@ -177,16 +185,14 @@ export function renderBoard(entries, { ink, now = new Date(), events = 8 } = {})
         const actor = ev.actorThread?.label ?? ev.actorThread?.title ?? ev.actorKind ?? '-';
         const parts = Array.isArray(ev.parts) ? ev.parts : [];
         const textPart = parts.find((p) => p.kind === 'text' && p.label && !p.target);
-        const summary = clip(asText(ev.sourceText ?? textPart?.title ?? '').replace(/\s+/g, ' '), 100);
-        out.push(`  ${ink.paint(fmtTime(ev.at, now), 'gray')}  ${ink.paint(String(ev.kind ?? '-').padEnd(10), 'cyan')} ${clip(String(actor), 22).padEnd(22)}  ${summary}`);
+        const summary = clip(asText(ev.sourceText ?? textPart?.title ?? '').replace(/\s+/g, ' '), BOARD_SUMMARY_WIDTH);
+        out.push(`  ${ink.paint(fmtTime(ev.at, now), 'gray')}  ${ink.paint(String(ev.kind ?? '-').padEnd(EVENT_KIND_WIDTH), 'cyan')} ${clip(String(actor), ACTOR_WIDTH).padEnd(ACTOR_WIDTH)}  ${summary}`);
       }
     }
     out.push('');
   }
   return out.join('\n').trimEnd();
 }
-
-// ------------------------------------------------------------------- models -- //
 
 export function renderModels(data, { ink } = {}) {
   if (!data) return '';
@@ -225,23 +231,21 @@ export function renderModelRoute(route, { ink } = {}) {
   return lines.join('\n');
 }
 
-// --------------------------------------------------------------------- exec -- //
-
 export function renderSearch(data, { ink } = {}) {
   if (!data) return '';
   const list = Array.isArray(data) ? data : Array.isArray(data.results) ? data.results : [];
   if (list.length === 0) return ink.paint('(tidak ada hasil)', 'gray');
   const out = [];
   for (const r of list) {
-    const titleText = clip(String(r.threadTitle ?? r.title ?? id8(r.threadId ?? r.id) ?? '-'), 40);
-    const snippet = clip(String(r.snippet ?? r.text ?? r.excerpt ?? '').replace(/\s+/g, ' '), 140);
+    const titleText = clip(String(r.threadTitle ?? r.title ?? id8(r.threadId ?? r.id) ?? '-'), SEARCH_TITLE_WIDTH);
+    const snippet = clip(String(r.snippet ?? r.text ?? r.excerpt ?? '').replace(/\s+/g, ' '), SEARCH_SNIPPET_WIDTH);
     out.push(`${ink.paint('›', 'gray')} ${ink.paint(titleText, 'bold')} ${ink.paint(id8(r.threadId ?? r.id ?? ''), 'gray')}`);
     if (snippet) out.push(`  ${snippet}`);
   }
   return out.join('\n');
 }
 
-export function renderTranscript(page, { ink, now = new Date(), limit = 20 } = {}) {
+export function renderTranscript(page, { ink, now = new Date(), limit = DEFAULT_TRANSCRIPT_LIMIT } = {}) {
   if (!page) return '';
   const items = Array.isArray(page.items) ? page.items : [];
   if (items.length === 0) return ink.paint('(halaman kosong)', 'gray');
@@ -249,7 +253,7 @@ export function renderTranscript(page, { ink, now = new Date(), limit = 20 } = {
   for (const it of items.slice(0, limit)) {
     const who = it.kind === 'user' ? ink.paint('anda', 'cyan') : it.kind === 'assistant' ? ink.paint('thread', 'green') : ink.paint(String(it.kind ?? 'item'), 'gray');
     const text = it.text ?? it.message?.text ?? (Array.isArray(it.message?.content) ? asText(it.message.content) : '') ?? '';
-    out.push(`${ink.paint(fmtTime(it.at, now), 'gray')} ${who}  ${clip(String(text).replace(/\s+/g, ' '), 160)}`);
+    out.push(`${ink.paint(fmtTime(it.at, now), 'gray')} ${who}  ${clip(String(text).replace(/\s+/g, ' '), MESSAGE_WIDTH)}`);
   }
   if (page.before) out.push(ink.paint(`  (ada halaman sebelumnya: --before ${page.before})`, 'gray'));
   return out.join('\n');
@@ -262,8 +266,8 @@ export function renderContext(data, { ink } = {}) {
   const lines = [ink.paint('KONTEKS THREAD', 'bold', 'gray')];
   lines.push(`  dokumen  ${docs.length ? docs.map(asText).join(', ') : '-'}`);
   lines.push(`  skill    ${skills.length}`);
-  for (const s of skills.slice(0, 40)) {
-    lines.push(`    · ${ink.paint(String(s.name ?? '-'), 'bold')} ${ink.paint(clip(String(s.description ?? '').replace(/\s+/g, ' '), 90), 'gray')}`);
+  for (const s of skills.slice(0, MAX_LISTED_SKILLS)) {
+    lines.push(`    · ${ink.paint(String(s.name ?? '-'), 'bold')} ${ink.paint(clip(String(s.description ?? '').replace(/\s+/g, ' '), SKILL_DESCRIPTION_WIDTH), 'gray')}`);
   }
   return lines.join('\n');
 }

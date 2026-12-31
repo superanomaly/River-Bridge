@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Menambahkan folder bin RiverCLIAPI ke PATH pengguna -- Windows, Linux, dan macOS.
-// Keamanan (R-6/R-15): tidak ada interpolasi string ke PowerShell yang bisa diekspansi;
-// path lama dicadangkan sebelum ditimpa; symlink memakai path absolut.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,7 +18,6 @@ function log(msg) {
 }
 
 function readWindowsUserPath() {
-  // Baca PATH User langsung dari registry agar tidak bergantung shell.
   try {
     const out = execFileSync(
       'powershell',
@@ -35,8 +31,6 @@ function readWindowsUserPath() {
 }
 
 function writeWindowsUserPath(next) {
-  // Nilai dikirim lewat environment variable, BUKAN interpolasi ke dalam -Command:
-  // path yang memuat `$`, backtick, atau kutip tetap aman (R-6).
   execFileSync(
     'powershell',
     [
@@ -70,6 +64,10 @@ function installWindows() {
   }
 }
 
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
 function backupIfExists(file) {
   try {
     if (!fs.existsSync(file) && !fs.lstatSync(file).isSymbolicLink?.()) return null;
@@ -90,22 +88,18 @@ function installUnix() {
   try {
     fs.chmodSync(source, 0o755);
   } catch {
-    /* opsional */
   }
-  // R-6: cadangkan `rp` yang sudah ada sebelum ditimpa.
   const backup = backupIfExists(link);
   if (backup) log(`[i] cadangan berkas lama: ${backup}`);
   try {
     if (fs.existsSync(link) || fs.lstatSync(link).isSymbolicLink?.()) fs.lstatSync(link).isSymbolicLink() ? fs.unlinkSync(link) : fs.rmSync(link, { force: true });
   } catch {
-    /* tidak ada */
   }
   try {
     fs.symlinkSync(source, link);
     log(`[ok] symlink: ${link} -> ${source}`);
   } catch (e) {
-    // fallback: salin pembungkus kecil (tanpa interpolasi berbahaya: path di-quote tunggal).
-    const wrapper = `#!/bin/sh\nexec node ${JSON.stringify(path.join(BIN, 'rp.js'))} "$@"\n`;
+    const wrapper = `#!/bin/sh\nexec node ${shellQuote(path.join(BIN, 'rp.js'))} "$@"\n`;
     fs.writeFileSync(link, wrapper, { mode: 0o755 });
     log(`[ok] ditulis: ${link} (fallback tanpa symlink)`);
   }

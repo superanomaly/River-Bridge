@@ -1,8 +1,13 @@
 import crypto from 'node:crypto';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
+const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const BEARER = /^Bearer\s+(.+)$/i;
 const CLIENT_KEY_HASH_CHARS = 16;
+
+export function isLoopbackHost(host) {
+  return LOOPBACK_NAMES.has(String(host ?? '').trim().toLowerCase());
+}
 
 export function hostOnly(hostHeader) {
   if (!hostHeader) return '';

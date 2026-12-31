@@ -1,41 +1,39 @@
-// Permukaan API yang bentuknya sama dengan tool harness River Pilot.
-//
-// Setiap fungsi di sini memanggil `river-pilot cli ... --json` (atau `daemon`) dan
-// mengembalikan Result { code, stdout, stderr, json, ok } — kode keluar sama dengan
-// CLI, sehingga pemakaian dari API identik dengan pemakaian harness:
-
 import { fieldArgs } from './format.js';
 import { EXIT } from './errors.js';
 
-// Batas panjang pesan yang dikirim ke River Pilot (via stdin). Di atas ini ditolak dengan
-// pesan jelas sebelum spawn — bukan error ENAMETOOLONG/ E2BIG dari OS (temuan T-2).
 export const MAX_PROMPT_BYTES = 1024 * 1024;
+const CHEAP_STDIN_BYTES = 2000;
+const SAFE_ARG = /^[A-Za-z0-9_+=:,./\\@-]+$/;
+
+function failure(code, stderr, extra = {}) {
+  return { code, signal: null, stdout: '', stderr, json: null, ok: false, timedOut: false, truncated: false, ...extra };
+}
 
 function promptTooLong(text) {
   const size = Buffer.byteLength(String(text ?? ''), 'utf8');
   if (size <= MAX_PROMPT_BYTES) return null;
-  return {
-    code: EXIT.USAGE,
-    signal: null,
-    stdout: '',
-    stderr: `rp: pesan terlalu panjang (${size} byte > ${MAX_PROMPT_BYTES} byte / 1 MiB) — pecah menjadi beberapa pesan\n`,
-    json: null,
-    ok: false,
-    timedOut: false,
-    truncated: false,
-  };
+  return failure(EXIT.USAGE, `rp: pesan terlalu panjang (${size} byte > ${MAX_PROMPT_BYTES} byte / 1 MiB) — pecah menjadi beberapa pesan\n`);
 }
 
-/**
- * River Pilot `exec` di Windows hanya benar menerima SATU string baris perintah; beberapa
- * argumen digabung sebagai token berkutip tunggal lalu gagal di-parse PowerShell (M-9).
- * Gabungkan menjadi satu baris perintah bergaya PowerShell: token aman apa adanya, sisanya
- * dikutip tunggal dengan '' di dalamnya sehingga tidak ada ekspansi variabel.
- */
+function textOf(message) {
+  return message === undefined || message === null ? '' : String(message);
+}
+
 export function windowsCommandLine(command = []) {
   const list = Array.isArray(command) ? command.map(String) : [String(command)];
-  const safe = /^[A-Za-z0-9_+=:,./\\@-]+$/;
-  return list.map((arg) => (arg && safe.test(arg) ? arg : `'${arg.replace(/'/g, "''")}'`)).join(' ');
+  return list.map((arg) => (arg && SAFE_ARG.test(arg) ? arg : `'${arg.replace(/'/g, "''")}'`)).join(' ');
+}
+
+function pendingApprovalIds(pending) {
+  const ids = [];
+  const approval = pending.json?.approval ?? null;
+  const approvalId = approval?.id ?? approval?.request;
+  if (approvalId) ids.push(String(approvalId));
+  for (const request of Array.isArray(pending.json?.requests) ? pending.json.requests : []) {
+    const id = typeof request === 'string' ? request : request?.id ?? request?.request;
+    if (id && !ids.includes(String(id))) ids.push(String(id));
+  }
+  return ids;
 }
 
 export class Harness {
@@ -44,23 +42,18 @@ export class Harness {
     this.platform = platform;
   }
 
-  // ------------------------------------------------------------------ inti -- //
-  /** `river-pilot cli <args...> --json` mentah. */
   cli(args, options) {
     return this.client.cli(args, options);
   }
 
-  /** `river-pilot daemon <args...>`. */
   daemon(args) {
     return this.client.daemon(args);
   }
 
-  /** `river-pilot cli act <name> k=v k:=json ...` */
   act(name, fields = {}) {
     return this.client.cli(['act', String(name), ...fieldArgs(fields)]);
   }
 
-  /** `river-pilot cli workflow <op> [--thread <id>] k=v ...` */
   workflow(op, fields = {}, { thread } = {}) {
     const args = ['workflow', String(op)];
     if (thread) args.push('--thread', String(thread));
@@ -68,28 +61,22 @@ export class Harness {
     return this.client.cli(args);
   }
 
-  /** `river-pilot cli backend <method> k=v ...` */
   backend(method, fields = {}) {
     return this.client.cli(['backend', String(method), ...fieldArgs(fields)]);
   }
 
-  /** `river-pilot cli call` — panggilan sesi mentah; request berupa objek JSON. */
   call(request) {
     return this.client.cli(['call', '-'], { input: JSON.stringify(request) });
   }
 
-  /** Argumen mentah ke `river-pilot cli` (tanpa --json otomatis bila `json:false`). */
   raw(args, { json = true, input } = {}) {
     return this.client.cli(args, { json, input });
   }
 
-  // ---------------------------------------------------------------- state -- //
-  /** Seperti tool `state`: seluruh state + percakapan (backend state). */
   state() {
     return this.backend('state');
   }
 
-  /** `thread list` dengan filter, seperti `state { filter }`. */
   threadList({ warp, placement, status, unread = false, needsHuman = false } = {}) {
     const args = ['thread', 'list'];
     if (warp) args.push('--warp', String(warp));
@@ -100,57 +87,44 @@ export class Harness {
     return this.client.cli(args);
   }
 
-  /** `thread show <id> [--messages N]` */
   threadShow(id, { messages } = {}) {
     const args = ['thread', 'show', String(id)];
     if (messages !== undefined && messages !== null) args.push('--messages', String(messages));
     return this.client.cli(args);
   }
 
-  /**
-   * Seperti tool `read_thread`.
-   * view='records' (bawaan) → `thread show` (state + pesan terakhir)
-   * view='state'           → `backend state` (state seluruh thread; cari id yang diminta)
-   * view='transcript'      → `call {"request":"transcript_page","threadId":...,"before":...}`
-   */
   readThread({ id, view = 'records', before, messages } = {}) {
     const threadId = id === undefined || id === null ? '' : String(id);
     if (view === 'transcript') {
-      if (!threadId) return Promise.reject(new Error('readThread: view=transcript membutuhkan id'));
-      const request = { request: 'transcript_page', threadId };
-      if (before !== undefined && before !== null) request.before = Number(before);
-      return this.call(request);
+      if (!threadId) throw new Error('readThread: view=transcript membutuhkan id');
+      return this.transcript(threadId, { before });
     }
     if (view === 'state') return this.state();
-    if (!threadId) return Promise.reject(new Error('readThread: id wajib diisi'));
+    if (!threadId) throw new Error('readThread: id wajib diisi');
     return this.threadShow(threadId, { messages });
   }
 
-  /** Transkrip lengkap satu halaman. */
   transcript(threadId, { before } = {}) {
     const request = { request: 'transcript_page', threadId: String(threadId) };
     if (before !== undefined && before !== null) request.before = Number(before);
     return this.call(request);
   }
 
-  // -------------------------------------------------------------- percakapan -- //
-  /** Pesan terakhir Chief of Staff (seperti `chief` tanpa argumen). */
+  _timeout(timeoutSecs) {
+    return Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
+  }
+
   chiefLatest() {
     return this.client.cli(['chief']);
   }
 
-  /** Kirim pesan ke Chief of Staff; `--wait` bawaan agar perilakunya sama dengan harness. */
   chiefSay(message, { wait = true, timeoutSecs, thread, key } = {}) {
     const raw = message === undefined || message === null || message === '' ? '-' : String(message);
-    // Teks panjang / diawali `-` / multi-baris dikirim lewat stdin (`-`), bukan argv.
-    const useStdin = raw === '-' || raw.startsWith('-') || raw.includes('\n') || Buffer.byteLength(raw, 'utf8') > 2000;
+    const useStdin = raw === '-' || raw.startsWith('-') || raw.includes('\n') || Buffer.byteLength(raw, 'utf8') > CHEAP_STDIN_BYTES;
     const args = ['chief', useStdin ? '-' : raw];
     if (thread) args.push('--thread', String(thread));
     if (key) args.push('--key', String(key));
-    if (wait) {
-      const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
-      args.push('--wait', '--timeout', String(limit));
-    }
+    if (wait) args.push('--wait', '--timeout', String(this._timeout(timeoutSecs)));
     if (useStdin && raw !== '-') {
       const tooLong = promptTooLong(raw);
       if (tooLong) return Promise.resolve(tooLong);
@@ -158,14 +132,10 @@ export class Harness {
     return this.client.cli(args, useStdin && raw !== '-' ? { input: raw } : undefined);
   }
 
-  // ----------------------------------------------------------------- thread -- //
-  /** Kirim pesan ke thread lewat stdin (`-`) agar prompt panjang tidak kena ENAMETOOLONG (T-2). */
   create(message, { cwd, title, model, effort, worktree, branch, key, wait, timeoutSecs, host, flags } = {}) {
-    const text = message === undefined || message === null || message === '' ? '' : String(message);
-    if (text !== '') {
-      const tooLong = promptTooLong(text);
-      if (tooLong) return Promise.resolve(tooLong);
-    }
+    const text = textOf(message);
+    const tooLong = text === '' ? null : promptTooLong(text);
+    if (tooLong) return Promise.resolve(tooLong);
     const args = ['thread', 'new', '-'];
     if (host) args.push('--host', String(host));
     if (cwd) args.push('--cwd', String(cwd));
@@ -175,33 +145,24 @@ export class Harness {
     if (worktree) args.push('--worktree');
     if (branch) args.push('--branch', String(branch));
     if (key) args.push('--key', String(key));
-    if (Array.isArray(flags)) for (const f of flags) args.push('--flag', String(f));
-    if (wait) {
-      const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
-      args.push('--wait', '--timeout', String(limit));
-    }
+    if (Array.isArray(flags)) for (const flag of flags) args.push('--flag', String(flag));
+    if (wait) args.push('--wait', '--timeout', String(this._timeout(timeoutSecs)));
     return this.client.cli(args, text === '' ? undefined : { input: text });
   }
 
   send(thread, message, { steer = false, wait = false, key, timeoutSecs } = {}) {
-    const text = message === undefined || message === null ? '' : String(message);
-    if (text !== '') {
-      const tooLong = promptTooLong(text);
-      if (tooLong) return Promise.resolve(tooLong);
-    }
+    const text = textOf(message);
+    const tooLong = text === '' ? null : promptTooLong(text);
+    if (tooLong) return Promise.resolve(tooLong);
     const args = ['thread', 'send', String(thread), '-'];
     if (steer) args.push('--steer');
     if (key) args.push('--key', String(key));
-    if (wait) {
-      const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
-      args.push('--wait', '--timeout', String(limit));
-    }
+    if (wait) args.push('--wait', '--timeout', String(this._timeout(timeoutSecs)));
     return this.client.cli(args, text === '' ? undefined : { input: text });
   }
 
   wait(thread, request, { timeoutSecs } = {}) {
-    const limit = Number(timeoutSecs) > 0 ? Number(timeoutSecs) : this.client.defaultTimeoutSecs;
-    return this.client.cli(['thread', 'wait', String(thread), String(request), '--timeout', String(limit)]);
+    return this.client.cli(['thread', 'wait', String(thread), String(request), '--timeout', String(this._timeout(timeoutSecs))]);
   }
 
   stop(thread) {
@@ -225,36 +186,29 @@ export class Harness {
     return this.client.cli(args);
   }
 
-  // ---------------------------------------------------- kendali model & reasoning -- //
-  /** Daftar model + effort (level reasoning) yang diizinkan + provider/akun. */
   models() {
     return this.backend('models');
   }
 
-  /** Rute model aktif untuk akun ini (provider, baseUrl, api, auth, account). */
   modelRoute() {
     return this.backend('model_route');
   }
 
-  /** Atur model, reasoning effort, dan/atau context window sebuah thread (act set_model). */
   async setModel(thread, { model, effort, contextWindow } = {}) {
     let modelValue = model ? String(model) : '';
     let effortValue = effort ? String(effort) : '';
     const hasWindow = contextWindow !== undefined && contextWindow !== null && contextWindow !== '' && Number(contextWindow) > 0;
     if (!modelValue || !effortValue) {
-      // `act set_model` mewajibkan model dan effort sekaligus: ambil yang sekarang untuk yang tidak diisi.
       const current = await this.threadShow(thread, { messages: 0 });
-      const t = current.json?.thread ?? {};
-      if (!modelValue) modelValue = String(t.model ?? '');
-      if (!effortValue) effortValue = String(t.effort ?? '');
+      const threadState = current.json?.thread ?? {};
+      if (!modelValue) modelValue = String(threadState.model ?? '');
+      if (!effortValue) effortValue = String(threadState.effort ?? '');
       if (!modelValue) {
-        return {
-          code: current.code || 1,
-          ok: false,
+        const previous = current.stderr ? (current.stderr.endsWith('\n') ? current.stderr : `${current.stderr}\n`) : '';
+        return failure(current.code || 1, `${previous}rp: model thread tidak diketahui; berikan --model\n`, {
           json: current.json,
           stdout: current.stdout,
-          stderr: `${current.stderr ? `${current.stderr.endsWith('\n') ? current.stderr : `${current.stderr}\n`}` : ''}rp: model thread tidak diketahui; berikan --model\n`,
-        };
+        });
       }
     }
     const fields = { id: String(thread), model: modelValue };
@@ -263,61 +217,26 @@ export class Harness {
     return this.act('set_model', fields);
   }
 
-  // --------------------------------------------- kendali tool call & persetujuan -- //
-  /**
-   * Izinkan/tolak permintaan tool call sebuah thread (act approve).
-   * Tanpa `request`, id permintaan diambil dulu dari `waiting <thread>` (approval/requests).
-   */
   async approveRequest(thread, { request, allow = true } = {}) {
     let requestId = request ? String(request) : '';
     if (!requestId) {
       const pending = await this.waiting(thread);
-      const approval = pending.json?.approval ?? null;
-      const requests = Array.isArray(pending.json?.requests) ? pending.json.requests : [];
-      const ids = [];
-      const approvalId = approval?.id ?? approval?.request;
-      if (approvalId) ids.push(String(approvalId));
-      for (const r of requests) {
-        const id = typeof r === 'string' ? r : r?.id ?? r?.request;
-        if (id && !ids.includes(String(id))) ids.push(String(id));
-      }
-      // M-13: jangan menebak bila ada lebih dari satu permintaan tertunda.
+      const ids = pendingApprovalIds(pending);
       if (ids.length > 1) {
-        return {
-          code: EXIT.USAGE,
-          signal: null,
-          stdout: '',
-          stderr: `rp: ada ${ids.length} permintaan tool call tertunda (${ids.join(', ')}); pilih dengan --request <id>\n`,
-          json: null,
-          ok: false,
-          timedOut: false,
-          truncated: false,
-        };
+        return failure(EXIT.USAGE, `rp: ada ${ids.length} permintaan tool call tertunda (${ids.join(', ')}); pilih dengan --request <id>\n`);
       }
       if (ids.length === 1) requestId = ids[0];
     }
     if (!requestId) {
-      return {
-        code: EXIT.USAGE,
-        signal: null,
-        stdout: '',
-        stderr: 'rp: tidak ada permintaan tool call tertunda di thread ini; sertakan --request <id> (lihat `rp waiting <thread>` atau `rp needs`)\n',
-        json: null,
-        ok: false,
-        timedOut: false,
-        truncated: false,
-      };
+      return failure(EXIT.USAGE, 'rp: tidak ada permintaan tool call tertunda di thread ini; sertakan --request <id> (lihat `rp waiting <thread>` atau `rp needs`)\n');
     }
-    const fields = { id: String(thread), allow: Boolean(allow), request: requestId };
-    return this.act('approve', fields);
+    return this.act('approve', { id: String(thread), allow: Boolean(allow), request: requestId });
   }
 
-  /** Batalkan tool call yang sedang berjalan (act cancel_tool). */
   cancelTool(thread, call) {
     return this.act('cancel_tool', { id: String(thread), call: String(call) });
   }
 
-  /** Hentikan thread; dengan withTools juga membunuh tool call-nya (act kill_thread[_and_tools]). */
   killThread(thread, { withTools = false } = {}) {
     return this.act(withTools ? 'kill_thread_and_tools' : 'kill_thread', { id: String(thread) });
   }
@@ -340,7 +259,6 @@ export class Harness {
     return this.act('delete_queued', { id: String(thread), request: String(request) });
   }
 
-  // -------------------------------------------------------------- kepemilikan -- //
   setTitle(thread, title) {
     return this.act('set_title', { id: String(thread), title: String(title) });
   }
@@ -410,7 +328,6 @@ export class Harness {
     return this.act('resume_all', {});
   }
 
-  // ----------------------------------------------------------------- warp -- //
   warps() {
     return this.client.cli(['warps']);
   }
@@ -427,7 +344,6 @@ export class Harness {
     return this.act('delete_warp', { warp: String(warp) });
   }
 
-  // ------------------------------------------------------------- Needs you -- //
   needs() {
     return this.client.cli(['needs']);
   }
@@ -438,7 +354,7 @@ export class Harness {
     if (answers !== undefined) args.push('--answers', typeof answers === 'string' ? answers : JSON.stringify(answers));
     else {
       if (text !== undefined && text !== null) args.push('--text', String(text));
-      if (Array.isArray(choose)) for (const c of choose) args.push('--choose', String(c));
+      if (Array.isArray(choose)) for (const choice of choose) args.push('--choose', String(choice));
       else if (typeof choose === 'string') args.push('--choose', choose);
       if (skip) args.push('--skip');
     }
@@ -452,7 +368,6 @@ export class Harness {
     return this.client.cli(args);
   }
 
-  // ------------------------------------------------------------ papan & info -- //
   board({ limit } = {}) {
     const args = ['board'];
     if (limit) args.push('--limit', String(limit));
@@ -485,7 +400,6 @@ export class Harness {
     return this.backend('daily');
   }
 
-  // --------------------------------------------------------------- host & runtime -- //
   hosts() {
     return this.client.cli(['hosts']);
   }
@@ -509,7 +423,6 @@ export class Harness {
     return this.client.daemon(['status']);
   }
 
-  /** Jalankan perintah di host (atau host ini) — stdout/stderr diteruskan mentah. */
   exec({ host, stdin = false, timeoutSecs, command, input } = {}) {
     const args = ['exec'];
     if (host) args.push('--host', String(host));
@@ -532,12 +445,7 @@ export class Harness {
   }
 }
 
-/**
- * Tabel padanan tool harness → perintah rp / metode API (dipakai `rp api`).
- * Setiap metode publik `Harness` ada di tabel ini (dijaga oleh tests/rp.test.js).
- */
 export const HARNESS_MAP = Object.freeze([
-  // --- inti / low level ---
   ['raw CLI', 'rp raw <args...>', 'harness.raw(args)'],
   ['cli (mentah)', 'rp raw <args...>', 'harness.cli(args, options)'],
   ['daemon', 'rp daemon <status|start|stop|run|...>', 'harness.daemon(args)'],
@@ -545,7 +453,6 @@ export const HARNESS_MAP = Object.freeze([
   ['workflow', 'rp workflow <op> [--thread T] k=v ...', 'harness.workflow(op, fields, { thread })'],
   ['backend', 'rp backend <method> k=v ...', 'harness.backend(method, fields)'],
   ['call (raw session)', 'rp call <json | ->', 'harness.call(request)'],
-  // --- state & baca ---
   ['state', 'rp raw backend state', 'harness.state()'],
   ['read_thread { view: "records" }', 'rp show <id> [-m N]', 'harness.readThread({ id, view: "records" })'],
   ['read_thread { view: "state" }', 'rp raw backend state', 'harness.readThread({ id, view: "state" })'],
@@ -553,7 +460,6 @@ export const HARNESS_MAP = Object.freeze([
   ['(thread list)', 'rp threads [filter]', 'harness.threadList(filter)'],
   ['(thread show)', 'rp show <id> [-m N]', 'harness.threadShow(id, { messages })'],
   ['(transcript)', 'rp transcript <id> [--before N] [--limit N]', 'harness.transcript(threadId, { before })'],
-  // --- percakapan ---
   ['chief (latest)', 'rp last [-n N]', 'harness.chiefLatest()'],
   ['chief "halo" (wait)', 'rp say "halo"', 'harness.chiefSay("halo", { wait: true })'],
   ['thread new', 'rp new <pesan> [--model --effort --cwd ...]', 'harness.create(message, opts)'],
@@ -563,20 +469,16 @@ export const HARNESS_MAP = Object.freeze([
   ['thread move', 'rp move <thread> [active|backlog|retired] [--warp W]', 'harness.move(thread, placement, opts)'],
   ['thread rename', 'rp rename <thread> <judul>', 'harness.rename(thread, title)'],
   ['thread flag', 'rp flag <thread> <flag> [--off]', 'harness.flag(thread, flag, opts)'],
-  // --- model & reasoning ---
   ['models', 'rp models', 'harness.models()'],
   ['model_route', 'rp model-route', 'harness.modelRoute()'],
   ['set model/effort/window', 'rp model <thread> [--model M] [--effort E] [--context-window N] | rp effort <thread> <level>', 'harness.setModel(thread, { model, effort, contextWindow })'],
-  // --- tool call ---
   ['approve tool (act)', 'rp approve-request <thread> [--request id] [--deny]', 'harness.approveRequest(thread, { request, allow })'],
   ['cancel_tool', 'rp cancel-tool <thread> --call <id>', 'harness.cancelTool(thread, call)'],
   ['kill thread', 'rp kill <thread> [--with-tools]', 'harness.killThread(thread, { withTools })'],
-  // --- antrean & kerja ---
   ['resume', 'rp act resume id=<thread> request=<request>', 'harness.resume(thread, request)'],
   ['send_queued', 'rp act send_queued id=<thread> request=<request>', 'harness.sendQueued(thread, request)'],
   ['edit_queued', 'rp act edit_queued id=<thread> request=<request> prompt=<teks>', 'harness.editQueued(thread, request, prompt)'],
   ['delete_queued', 'rp act delete_queued id=<thread> request=<request>', 'harness.deleteQueued(thread, request)'],
-  // --- kepemilikan thread (act) ---
   ['set_title', 'rp act set_title id=<thread> title=<judul>', 'harness.setTitle(thread, title)'],
   ['set_instructions', 'rp act set_instructions id=<thread> instructions=<teks>', 'harness.setInstructions(thread, instructions)'],
   ['set_placement', 'rp act set_placement id=<thread> placement=<active|backlog|retired>', 'harness.setPlacement(thread, placement)'],
@@ -594,30 +496,26 @@ export const HARNESS_MAP = Object.freeze([
   ['move_thread', 'rp act move_thread id=<thread> position:=N', 'harness.moveThread(thread, position)'],
   ['stop_all', 'rp act stop_all include_acting:=false', 'harness.stopAll({ includeActing })'],
   ['resume_all', 'rp act resume_all', 'harness.resumeAll()'],
-  // --- warp ---
   ['warp list', 'rp warps', 'harness.warps()'],
   ['warp create', 'rp act create_warp name=<nama>', 'harness.createWarp(name)'],
   ['warp rename', 'rp act update_warp warp=<warp> name=<nama>', 'harness.renameWarp(warp, name)'],
   ['warp delete', 'rp act delete_warp warp=<warp>', 'harness.deleteWarp(warp)'],
-  // --- Needs you ---
   ['needs', 'rp needs', 'harness.needs()'],
-  ['answer_question', 'rp answer <thread> --question <id> --text ...', 'harness.answer(thread, opts)'],
-  ['needs (approval)', 'rp approve <thread> [--approval id] [--deny]', 'harness.approvePending(thread, opts)'],
-  // --- papan & info ---
-  ['board list', 'rp board [--events N]', 'harness.board()'],
-  ['search', 'rp search "<kata>"', 'harness.search(query)'],
+  ['answer', 'rp answer <thread> ...', 'harness.answer(thread, { question, text, choose, skip, answers })'],
+  ['approve pending', 'rp approve <thread> [--approval id] [--deny]', 'harness.approvePending(thread, { approval, deny })'],
+  ['board', 'rp board [--limit N]', 'harness.board({ limit })'],
+  ['search', 'rp search <kata>', 'harness.search(query)'],
   ['context', 'rp context <thread>', 'harness.context(thread)'],
   ['history', 'rp history <thread>', 'harness.history(thread)'],
   ['waiting', 'rp waiting <thread>', 'harness.waiting(thread)'],
-  ['search_threads', 'rp backend search_threads query=<kata>', 'harness.searchThreads(query, { limit })'],
+  ['search_threads', 'rp backend search_threads query=<kata> [limit:=N]', 'harness.searchThreads(query, { limit })'],
   ['daily', 'rp backend daily', 'harness.daily()'],
-  // --- host & runtime ---
   ['hosts', 'rp hosts', 'harness.hosts()'],
-  ['targets', 'rp targets', 'harness.targets()'],
-  ['target add', 'rp target add <nama> [--ssh DEST] [--socket PATH]', 'harness.addTarget(name, { ssh, socket })'],
+  ['target list', 'rp targets', 'harness.targets()'],
+  ['target add', 'rp target add <nama> [--ssh S] [--socket S]', 'harness.addTarget(name, { ssh, socket })'],
   ['target remove', 'rp target remove <nama>', 'harness.removeTarget(name)'],
-  ['daemon status', 'rp daemon status  (ringkasan: rp status / rp runtime)', 'harness.daemonStatus()'],
-  ['exec', 'rp exec [--host H] [--stdin] [--timeout N] -- <perintah>', 'harness.exec({ host, stdin, command })'],
+  ['daemon status', 'rp daemon status', 'harness.daemonStatus()'],
+  ['exec', 'rp exec [--host H] [--stdin] -- <perintah...>', 'harness.exec({ host, stdin, timeoutSecs, command, input })'],
   ['skill', 'rp skill [--memory]', 'harness.skill({ memory })'],
-  ['setup', 'rp setup <host>', 'harness.setup(destination)'],
+  ['setup', 'rp setup <dest>', 'harness.setup(destination)'],
 ]);

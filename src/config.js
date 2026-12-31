@@ -1,53 +1,18 @@
-// Konfigurasi `rp` dan pencarian executable River Pilot — lintas Windows & Linux/macOS.
-//
-// Semua config dan state berada di dalam folder kerja proyek (`.rp/`), bukan di
-// APPDATA/~/.config. Berkas config ditulis atomik (temp + rename) dan dibatasi
-// permission-nya (0600) karena memuat kunci gateway.
-
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { PROJECT_ROOT, configPath, riverConfigPath, stateDir, statePath } from './paths.js';
+import { findExe } from './exe.js';
+import { readRiverConfigSummary } from './river-config.js';
 
-// Folder kerja proyek ini. SEMUA config, state, peta percakapan, dan catatan pemakaian
-// token disimpan di dalam folder ini (subfolder `.rp/`), bukan di APPDATA/~/.config.
-export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export { PROJECT_ROOT, configPath, riverConfigPath, stateDir, statePath, findExe, readRiverConfigSummary };
 
-export const DEFAULT_CONFIG = Object.freeze({
-  exe: '',            // path river-pilot(.exe); kosong = deteksi otomatis
-  timeoutSecs: 600,   // batas tunggu bawaan `rp say` / `rp send --wait`
-  color: 'auto',      // auto | always | never
-  lastMessages: 3,    // jumlah pesan untuk `rp last`
-  eventCount: 8,      // jumlah aktivitas untuk `rp board`
-  defaultModel: '',   // model bawaan untuk `rp new` (kosong = pakai bawaan River Pilot)
-  defaultEffort: '',  // effort/reasoning bawaan untuk `rp new` (low | medium | high | max)
-  gatewayPort: 8787,       // port `rp serve` (gateway OpenAI-compatible)
-  gatewayHost: '127.0.0.1', // antarmuka bind `rp serve`
-  gatewayThread: 'OpenAI Gateway', // judul dasar thread gateway
-  gatewayThreadMode: 'per-request', // per-request | per-user | shared — per-request: tiap permintaan thread sendiri (paralel)
-  gatewayThreadPlacement: 'backlog', // placement thread baru gateway setelah balasan ('' = biarkan di active)
-  gatewayCwd: '',          // cwd thread gateway (kosong = bawaan host)
-  gatewayAllowedCwds: [],  // allowlist folder kerja untuk `rp.cwd` dari klien (kosong = hanya gatewayCwd)
-  gatewayWorktree: false,  // thread gateway di worktree baru
-  gatewayFlags: [],        // flag ekstensi untuk thread gateway
-  gatewayAllowOverrides: false, // izinkan klien mengisi `rp.cwd`/`rp.flags`/`rp.branch`/`rp.worktree`
-  gatewayAllowExternalThreads: false, // izinkan klien memakai `thread_id` yang tidak tercatat di peta gateway
-  gatewayModel: '',        // model bawaan gateway (kosong = defaultModel)
-  gatewayEffort: '',       // reasoning effort bawaan gateway (kosong = bawaan harness); low|medium|high|max
-  gatewayContextWindow: 0, // context window bawaan untuk thread yang dibuat gateway (0 = bawaan River Pilot)
-  gatewayMaxTokens: 0,     // batas token output bawaan (0 = tanpa batas)
-  gatewayTimeoutSecs: 300, // batas tunggu balasan gateway
-  gatewayApiKey: '',       // kunci Bearer gateway (wajib kecuali `rp serve --no-auth`; buat dengan `rp key new`)
-  gatewayAllowedOrigins: [], // origin browser yang boleh memanggil gateway (kosong = tidak ada; ['*'] = semua)
-  gatewayAllowedHosts: [],   // nilai header Host non-loopback yang diizinkan (kosong = hanya loopback)
-  gatewayRateLimitPerMin: 120, // batas permintaan per menit per klien (0 = tanpa batas)
-  gatewayMaxConcurrent: 64,    // batas permintaan bersamaan (0 = tanpa batas)
-  usageLog: true,          // catat pemakaian token tiap request ke `.rp/usage.jsonl`
-});
+const FILE_MODE = 0o600;
+const ENV_PREFIX = 'RP_CONFIG_';
+const MASK_VISIBLE_PREFIX = 10;
+const MASK_VISIBLE_SUFFIX = 4;
+const MASK_SHORT_LIMIT = 10;
 
-// Skema validasi ringan: tipe + rentang + himpunan nilai. Kunci di luar daftar ini
-// dilaporkan sebagai peringatan (tidak dibuang diam-diam).
-const SCHEMA = Object.freeze({
+export const CONFIG_SCHEMA = Object.freeze({
   exe: { type: 'string' },
   timeoutSecs: { type: 'number', min: 1, max: 86400 },
   color: { type: 'string', oneOf: ['auto', 'always', 'never'] },
@@ -79,53 +44,60 @@ const SCHEMA = Object.freeze({
   usageLog: { type: 'boolean' },
 });
 
-/** Kunci rahasia yang tidak boleh tampil di output default. */
+export const DEFAULT_CONFIG = Object.freeze({
+  exe: '',
+  timeoutSecs: 600,
+  color: 'auto',
+  lastMessages: 3,
+  eventCount: 8,
+  defaultModel: '',
+  defaultEffort: '',
+  gatewayPort: 8787,
+  gatewayHost: '127.0.0.1',
+  gatewayThread: 'OpenAI Gateway',
+  gatewayThreadMode: 'per-request',
+  gatewayThreadPlacement: 'backlog',
+  gatewayCwd: '',
+  gatewayAllowedCwds: [],
+  gatewayWorktree: false,
+  gatewayFlags: [],
+  gatewayAllowOverrides: false,
+  gatewayAllowExternalThreads: false,
+  gatewayModel: '',
+  gatewayEffort: '',
+  gatewayContextWindow: 0,
+  gatewayMaxTokens: 0,
+  gatewayTimeoutSecs: 300,
+  gatewayApiKey: '',
+  gatewayAllowedOrigins: [],
+  gatewayAllowedHosts: [],
+  gatewayRateLimitPerMin: 120,
+  gatewayMaxConcurrent: 64,
+  usageLog: true,
+});
+
 export const SECRET_KEYS = Object.freeze(['gatewayApiKey']);
 
-function homeDir(env) {
-  return env.HOME || env.USERPROFILE || os.homedir();
-}
-
-/** Folder state milik proyek ini (config, peta thread gateway, catatan token). */
-export function stateDir(env = process.env) {
-  if (env.RP_STATE_DIR) return path.resolve(env.RP_STATE_DIR);
-  return path.join(PROJECT_ROOT, '.rp');
-}
-
-/** Lokasi berkas state di dalam folder kerja. */
-export function statePath(name, env = process.env) {
-  return path.join(stateDir(env), name);
-}
-
-/** Lokasi berkas konfigurasi rp — di dalam folder kerja (bisa ditimpa env RP_CONFIG). */
-export function configPath(env = process.env, platform = process.platform) {
-  if (env.RP_CONFIG) return path.resolve(env.RP_CONFIG);
-  return statePath('config.json', env);
-}
-
-/** Lokasi config.toml River Pilot sendiri (hanya dibaca untuk ringkasan akun). */
-export function riverConfigPath(env = process.env, platform = process.platform) {
-  if (platform === 'win32') {
-    const base = env.APPDATA || path.join(homeDir(env), 'AppData', 'Roaming');
-    return path.join(base, 'river-pilot', 'config.toml');
-  }
-  const base = env.XDG_CONFIG_HOME || path.join(homeDir(env), '.config');
-  return path.join(base, 'river-pilot', 'config.toml');
+function envKeyFor(key) {
+  return `${ENV_PREFIX}${key.replace(/[A-Z]/g, (char) => `_${char}`).toUpperCase()}`;
 }
 
 function coerceEnvValue(raw, sample) {
   if (typeof sample === 'number') {
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : raw;
+    const amount = Number(raw);
+    return Number.isFinite(amount) ? amount : raw;
   }
-  if (typeof sample === 'boolean') return /^(1|true|yes|on|0|false|no|off)$/i.test(String(raw)) ? /^(1|true|yes|on)$/i.test(String(raw)) : null;
-  if (Array.isArray(sample)) return String(raw).split(',').map((s) => s.trim()).filter(Boolean);
+  if (typeof sample === 'boolean') {
+    if (/^(1|true|yes|on)$/i.test(raw)) return true;
+    if (/^(0|false|no|off)$/i.test(raw)) return false;
+    return null;
+  }
+  if (Array.isArray(sample)) return String(raw).split(',').map((part) => part.trim()).filter(Boolean);
   return raw;
 }
 
-/** Validasi satu nilai terhadap skema; mengembalikan { ok, value, reason }. */
 export function validateValue(key, value) {
-  const rule = SCHEMA[key];
+  const rule = CONFIG_SCHEMA[key];
   if (!rule) return { ok: true, value };
   if (rule.type === 'string') {
     if (typeof value !== 'string') return { ok: false, reason: 'harus string' };
@@ -133,12 +105,12 @@ export function validateValue(key, value) {
     return { ok: true, value };
   }
   if (rule.type === 'number') {
-    const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
-    if (typeof n !== 'number' || !Number.isFinite(n)) return { ok: false, reason: 'harus angka' };
-    const int = Math.trunc(n);
-    if (rule.min !== undefined && int < rule.min) return { ok: false, reason: `minimal ${rule.min}` };
-    if (rule.max !== undefined && int > rule.max) return { ok: false, reason: `maksimal ${rule.max}` };
-    return { ok: true, value: int };
+    const amount = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) return { ok: false, reason: 'harus angka' };
+    const integer = Math.trunc(amount);
+    if (rule.min !== undefined && integer < rule.min) return { ok: false, reason: `minimal ${rule.min}` };
+    if (rule.max !== undefined && integer > rule.max) return { ok: false, reason: `maksimal ${rule.max}` };
+    return { ok: true, value: integer };
   }
   if (rule.type === 'boolean') {
     if (typeof value === 'boolean') return { ok: true, value };
@@ -149,22 +121,21 @@ export function validateValue(key, value) {
     return { ok: false, reason: 'harus boolean (true/false)' };
   }
   if (rule.type === 'stringArray') {
-    if (Array.isArray(value) && value.every((v) => typeof v === 'string')) return { ok: true, value };
+    if (Array.isArray(value) && value.every((item) => typeof item === 'string')) return { ok: true, value };
     return { ok: false, reason: 'harus array string' };
   }
   return { ok: true, value };
 }
 
-/** Validasi seluruh objek config; mengembalikan config bersih + daftar peringatan. */
 export function validateConfig(data, { base = DEFAULT_CONFIG } = {}) {
   const config = { ...DEFAULT_CONFIG, ...(base && typeof base === 'object' ? base : {}) };
   const warnings = [];
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { config, warnings };
   for (const key of Object.keys(DEFAULT_CONFIG)) {
     if (!(key in data)) continue;
-    const res = validateValue(key, data[key]);
-    if (res.ok) config[key] = res.value;
-    else warnings.push(`config.${key}: ${res.reason} (memakai bawaan)`);
+    const result = validateValue(key, data[key]);
+    if (result.ok) config[key] = result.value;
+    else warnings.push(`config.${key}: ${result.reason} (memakai bawaan)`);
   }
   for (const key of Object.keys(data)) {
     if (!(key in DEFAULT_CONFIG)) warnings.push(`config.${key}: kunci tidak dikenal (diabaikan)`);
@@ -172,59 +143,53 @@ export function validateConfig(data, { base = DEFAULT_CONFIG } = {}) {
   return { config, warnings };
 }
 
-export function loadConfig(env = process.env, platform = process.platform, overridePath = null) {
-  const file = overridePath ? path.resolve(overridePath) : configPath(env, platform);
-  let config = { ...DEFAULT_CONFIG };
-  const warnings = [];
-  let exists = false;
+function readConfigData(file, warnings) {
+  let raw;
   try {
-    const raw = fs.readFileSync(file, 'utf8');
-    exists = true;
-    let data;
-    try {
-      data = JSON.parse(raw);
-    } catch (err) {
-      warnings.push(`${file} bukan JSON valid (${err.message}); memakai bawaan`);
-      data = null;
-    }
-    const result = validateConfig(data);
-    config = result.config;
-    warnings.push(...result.warnings);
-  } catch (err) {
-    if (err && err.code !== 'ENOENT') warnings.push(`${file} tidak bisa dibaca (${err.message}); memakai bawaan`);
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { exists: false, data: null };
+    warnings.push(`${file} tidak bisa dibaca (${error.message}); memakai bawaan`);
+    return { exists: false, data: null };
   }
+  try {
+    return { exists: true, data: JSON.parse(raw) };
+  } catch (error) {
+    warnings.push(`${file} bukan JSON valid (${error.message}); memakai bawaan`);
+    return { exists: true, data: null };
+  }
+}
+
+export function loadConfig(env = process.env, platform = process.platform, overridePath = null) {
+  void platform;
+  const file = overridePath ? path.resolve(overridePath) : configPath(env);
+  const warnings = [];
+  const { exists, data } = readConfigData(file, warnings);
+  const result = validateConfig(data);
+  const config = result.config;
+  warnings.push(...result.warnings);
   for (const key of Object.keys(DEFAULT_CONFIG)) {
-    const envKey = `RP_CONFIG_${key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`;
-    if (env[envKey] !== undefined) {
-      const res = validateValue(key, coerceEnvValue(env[envKey], DEFAULT_CONFIG[key]));
-      if (res.ok) config[key] = res.value;
-      else warnings.push(`${envKey}: ${res.reason} (diabaikan)`);
-    }
+    const envKey = envKeyFor(key);
+    if (env[envKey] === undefined) continue;
+    const checked = validateValue(key, coerceEnvValue(env[envKey], DEFAULT_CONFIG[key]));
+    if (checked.ok) config[key] = checked.value;
+    else warnings.push(`${envKey}: ${checked.reason} (diabaikan)`);
   }
   if (env.RP_EXE) config.exe = env.RP_EXE;
   return { config, path: file, exists, warning: warnings.length ? warnings.join('; ') : null, warnings };
 }
 
-/** Tulis berkas secara atomik (temp + rename) dengan permission 0600 di POSIX. */
-export function writeFileAtomic(file, text, { mode = 0o600 } = {}) {
+export function writeFileAtomic(file, text, { mode = FILE_MODE } = {}) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
   try {
     fs.writeFileSync(tmp, text, { encoding: 'utf8', mode });
-    try {
-      fs.chmodSync(tmp, mode);
-    } catch {
-      /* Windows: chmod terbatas */
-    }
+    if (process.platform !== 'win32') fs.chmodSync(tmp, mode);
     fs.renameSync(tmp, file);
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* abaikan */
-    }
-    throw err;
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
   }
   return file;
 }
@@ -245,19 +210,25 @@ export function saveConfig(config, { env = process.env, platform = process.platf
   return file;
 }
 
-/** Baca berkas config apa adanya (objek kosong bila belum ada), untuk update sebagian. */
 export function readConfigFile({ env = process.env, platform = process.platform, file = null } = {}) {
   const target = file ? path.resolve(file) : configPath(env, platform);
+  let raw;
   try {
-    const data = JSON.parse(fs.readFileSync(target, 'utf8'));
-    if (data && typeof data === 'object' && !Array.isArray(data)) return { data, path: target };
-  } catch {
-    /* belum ada / rusak */
+    raw = fs.readFileSync(target, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { data: {}, path: target };
+    throw error;
   }
-  return { data: {}, path: target };
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(`${target} bukan JSON valid: ${error.message}`);
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${target} harus berupa objek JSON`);
+  return { data, path: target };
 }
 
-/** Set satu kunci di berkas config tanpa menghapus kunci lain (atomik). */
 export function setConfigValue(key, value, { env = process.env, platform = process.platform, file = null } = {}) {
   const { data, path: target } = readConfigFile({ env, platform, file });
   const checked = validateValue(key, value);
@@ -267,7 +238,6 @@ export function setConfigValue(key, value, { env = process.env, platform = proce
   return target;
 }
 
-/** Hapus satu kunci dari berkas config (atomik). */
 export function unsetConfigValue(key, { env = process.env, platform = process.platform, file = null } = {}) {
   const { data, path: target } = readConfigFile({ env, platform, file });
   delete data[key];
@@ -275,127 +245,10 @@ export function unsetConfigValue(key, { env = process.env, platform = process.pl
   return target;
 }
 
-/** Sensor nilai rahasia untuk ditampilkan: `sk-rp-3c92…b50d516` → `sk-rp-3c92…` (atau kosong). */
 export function maskSecret(value, { reveal = false } = {}) {
   const text = String(value ?? '');
   if (!text) return '';
   if (reveal) return text;
-  if (text.length <= 10) return `${text.slice(0, 2)}…`;
-  return `${text.slice(0, 10)}…${text.slice(-4)}`;
+  if (text.length <= MASK_SHORT_LIMIT) return `${text.slice(0, 2)}…`;
+  return `${text.slice(0, MASK_VISIBLE_PREFIX)}…${text.slice(-MASK_VISIBLE_SUFFIX)}`;
 }
-
-function isFile(candidate) {
-  try {
-    return Boolean(candidate) && fs.statSync(candidate).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function pathDirs(env) {
-  const raw = env.PATH ?? env.Path ?? '';
-  return String(raw)
-    .split(path.delimiter)
-    .map((d) => d.replace(/^"+|"+$/g, '').trim())
-    .filter(Boolean);
-}
-
-/**
- * Cari executable River Pilot. Urutan:
- *   RP_EXE / RIVER_PILOT_EXE → config.exe → PATH → lokasi pemasangan bawaan per OS.
- */
-export function findExe({ config = {}, env = process.env, platform = process.platform } = {}) {
-  const candidates = [];
-  for (const key of ['RP_EXE', 'RIVER_PILOT_EXE']) {
-    if (env[key]) candidates.push(env[key]);
-  }
-  if (config.exe) candidates.push(config.exe);
-
-  const names = platform === 'win32' ? ['river-pilot.exe', 'river-pilot.cmd', 'river-pilot'] : ['river-pilot'];
-  for (const dir of pathDirs(env)) {
-    for (const name of names) candidates.push(path.join(dir, name));
-  }
-
-  if (platform === 'win32') {
-    for (const base of [env.LOCALAPPDATA, env.ProgramFiles, env['ProgramFiles(x86)'], env.ProgramData]) {
-      if (base) candidates.push(path.join(base, 'River Pilot', 'river-pilot.exe'));
-    }
-  } else {
-    const home = homeDir(env);
-    candidates.push(path.join(home, '.local', 'bin', 'river-pilot'));
-    candidates.push(path.join(home, '.local', 'share', 'river-pilot', 'daemon', 'current', 'river-pilot-daemon'));
-    candidates.push('/usr/local/bin/river-pilot');
-    candidates.push('/usr/bin/river-pilot');
-    candidates.push('/opt/river-pilot/river-pilot');
-  }
-
-  for (const candidate of candidates) {
-    if (isFile(candidate)) return candidate;
-  }
-  return null;
-}
-
-/**
- * Ringkasan config.toml River Pilot tanpa menyentuh kredensial:
- * hanya nama sign-in, model bawaan, dan daftar provider (id, nama, baseUrl, api).
- * Catatan: berkas ini milik River Pilot (di luar folder kerja) dan hanya DIBACA.
- */
-export function readRiverConfigSummary(env = process.env, platform = process.platform) {
-  const file = riverConfigPath(env, platform);
-  let text;
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch {
-    return null;
-  }
-  const summary = { path: file, defaultModel: '', defaultWorkspace: '', providers: [], signIns: [], reviewModel: '' };
-  let section = '';
-  let currentProvider = null;
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    if (line.startsWith('[')) {
-      const isArray = line.startsWith('[[');
-      const name = line.replace(/^\[+/, '').replace(/\]+$/, '').trim();
-      if (isArray && name === 'providers') {
-        currentProvider = { id: '', name: '', baseUrl: '', api: '', auth: '', ownedBy: [], exceptOwnedBy: [] };
-        summary.providers.push(currentProvider);
-        section = 'providers-entry';
-        continue;
-      }
-      if (name === 'providers') {
-        section = 'providers';
-        currentProvider = null;
-        continue;
-      }
-      const signIn = /^signIns\.(.+)$/.exec(name);
-      if (signIn) {
-        summary.signIns.push(signIn[1]);
-        section = 'other';
-        continue;
-      }
-      if (name.startsWith('providers.')) {
-        // tabel bersarang dari provider terakhir: providers.dialect, providers.models, ...
-        section = 'provider-nested';
-        continue;
-      }
-      section = name;
-      continue;
-    }
-    const m = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
-    if (!m) continue;
-    const [, key, rawValue] = m;
-    const value = rawValue.replace(/^['"]|['"]$/g, '');
-    if (section === '') {
-      if (key === 'defaultModel') summary.defaultModel = value;
-      if (key === 'defaultWorkspace') summary.defaultWorkspace = value;
-    } else if (section === 'providers-entry' && currentProvider) {
-      if (key === 'id' || key === 'name' || key === 'baseUrl' || key === 'api' || key === 'auth') currentProvider[key] = value;
-    } else if (section === 'review' && key === 'model') {
-      summary.reviewModel = value;
-    }
-  }
-  return summary;
-}
-
-export { SCHEMA as CONFIG_SCHEMA };
